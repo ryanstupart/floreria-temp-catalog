@@ -22,7 +22,22 @@ const { chromium } = require('playwright');
     assert.equal(await page.locator('a[href="/bouquet-builder.html"]').count(),0,'Boutique builder must be shelved from navigation');
     assert.equal(await page.getByText('The Thanksgiving Floral Collection').count(),0);
     assert.ok(await page.locator('.product-card').count()>0,'Real product catalog should populate');
-    await page.screenshot({path:'artifacts/christmas-desktop-hero.png',animations:'disabled',fullPage:false});
+    // Snow must be visible straight away, not only after a long timeout.
+    const snow=page.locator('.christmas-hero-snow .christmas-snowflake');
+    assert.ok(await snow.count()>=25,'At least 25 initial snowflakes should be seeded');
+    await page.waitForTimeout(950);
+    const activeFlakes=await page.locator('.christmas-hero-snow').evaluate(layer=>
+      [...layer.children].filter(el=>parseFloat(getComputedStyle(el).opacity)>.25).length
+    );
+    assert.ok(activeFlakes>=12,'Snow should actually be visibly falling: '+activeFlakes);
+    await page.screenshot({path:'artifacts/christmas-desktop-hero.png',animations:'allow',fullPage:false});
+    await page.locator('.christmas-motion-toggle').click();
+    assert.equal(await snow.count(),0,'Turning snowfall off removes all active flakes');
+    assert.equal(await page.locator('.christmas-motion-toggle').getAttribute('aria-pressed'),'false');
+    await page.locator('.christmas-motion-toggle').click();
+    assert.ok(await snow.count()>=25,'Turning snowfall back on reseeds the snow scene');
+    assert.equal(await page.locator('.christmas-motion-toggle').getAttribute('aria-pressed'),'true');
+
 
     // User interactions: bilingual Christmas wish, copy, search, details modal.
     const firstWish=await page.locator('#christmasWishEnglish').innerText();
@@ -73,7 +88,9 @@ const { chromium } = require('playwright');
     mobile.on('pageerror',e=>mobileErrors.push(e.message));
     await mobile.goto('http://127.0.0.1:3000/',{waitUntil:'domcontentloaded',timeout:30000});
     await mobile.locator('.product-card').first().waitFor({timeout:40000});
-    await mobile.screenshot({path:'artifacts/christmas-mobile-hero.png',animations:'disabled',fullPage:false});
+    assert.ok(await mobile.locator('.christmas-hero-snow .christmas-snowflake').count()>=25,
+      'Mobile should also show snowfall immediately');
+    await mobile.screenshot({path:'artifacts/christmas-mobile-hero.png',animations:'allow',fullPage:false});
     const dimensions=await mobile.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:window.innerWidth}));
     assert.ok(dimensions.width<=dimensions.viewport+3,'Horizontal mobile overflow '+JSON.stringify(dimensions));
     await mobile.locator('#christmasProductSearch').fill('flower');
@@ -91,6 +108,7 @@ const { chromium } = require('playwright');
     await reduced.locator('.product-card').first().waitFor({timeout:40000});
     assert.equal(await reduced.locator('.christmas-motion-toggle').count(),0);
     assert.equal(await reduced.locator('.christmas-snowflake').count(),0);
+    assert.equal(await reduced.locator('.christmas-hero-snow').evaluate(el=>getComputedStyle(el).display),'none');
     await reduced.locator('#christmasNextWish').click();
     assert.match(await reduced.locator('#christmasWishEnglish').innerText(),/Christmas/);
     console.log('PASS reduced motion: no ambient effects, accessible messaging and intact catalog');
