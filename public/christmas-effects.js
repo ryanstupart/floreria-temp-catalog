@@ -164,21 +164,46 @@
     if (!effectsEnabled) document.querySelectorAll('.christmas-snowflake, .christmas-wish-petal').forEach(el => el.remove());
   });
   document.body.appendChild(toggle);
-  if (hero) {
+  const snowLayer = hero?.querySelector('.christmas-hero-snow');
+  if (snowLayer) {
+    // A small batch appears immediately. Previously the first flake did not
+    // appear for 2.2s and only nine could exist, making snow nearly invisible.
+    const MAX_FLAKES = 42;
+    function addFlake(startWithinScene = false) {
+      if (!effectsEnabled || document.hidden || snowLayer.childElementCount >= MAX_FLAKES) return;
+      const flake = document.createElement('span');
+      const roll = Math.random();
+      const kind = roll < .18 ? 'star' : roll < .44 ? 'crystal' : 'dot';
+      flake.className = 'christmas-snowflake christmas-snowflake--' + kind;
+      flake.setAttribute('aria-hidden', 'true');
+      flake.textContent = kind === 'star' ? '✧' : kind === 'crystal' ? '❄' : '';
+      const duration = 13 + Math.random() * 9;
+      const heroHeight = Math.max(hero.clientHeight, 500);
+      flake.style.left = (Math.random() * 96 + 2) + '%';
+      flake.style.setProperty('--snow-size',
+        (kind === 'dot' ? 3 + Math.random() * 5 : 12 + Math.random() * 10) + 'px');
+      flake.style.setProperty('--snow-drift', (Math.random() * 190 - 95) + 'px');
+      flake.style.setProperty('--snow-length', (heroHeight + 70) + 'px');
+      flake.style.setProperty('--snow-duration', duration + 's');
+      if (startWithinScene) flake.style.animationDelay = '-' + (Math.random() * duration * .86).toFixed(2) + 's';
+      snowLayer.appendChild(flake);
+      flake.addEventListener('animationend', () => flake.remove(), { once: true });
+    }
+
+    function seedSnow() {
+      if (!effectsEnabled) return;
+      for (let i = 0; i < 32; i++) addFlake(true);
+    }
+    seedSnow();
     setInterval(() => {
-      if (!effectsEnabled || document.hidden || document.querySelectorAll('.christmas-snowflake').length >= 9) return;
-      const snow = document.createElement('span');
-      snow.className = 'christmas-snowflake';
-      snow.setAttribute('aria-hidden', 'true');
-      snow.textContent = Math.random() > .65 ? '✧' : '•';
-      snow.style.left = (Math.random() * 94 + 3) + '%';
-      snow.style.setProperty('--snow-size', (8 + Math.random() * 12) + 'px');
-      snow.style.setProperty('--snow-drift', (Math.random() * 130 - 65) + 'px');
-      snow.style.setProperty('--snow-duration', (13 + Math.random() * 10) + 's');
-      snow.style.setProperty('--snow-length', (hero.clientHeight + 30) + 'px');
-      hero.appendChild(snow);
-      snow.addEventListener('animationend', () => snow.remove(), { once: true });
-    }, 2200);
+      if (!effectsEnabled || document.hidden) return;
+      // Replenish gradually; keep the snow delicate, visible and bounded.
+      addFlake(false);
+      if (snowLayer.childElementCount < 25) addFlake(true);
+    }, 650);
+    toggle.addEventListener('click', () => {
+      if (effectsEnabled) seedSnow();
+    });
   }
   const progress = document.createElement('div');
   progress.className = 'christmas-scroll-progress';
