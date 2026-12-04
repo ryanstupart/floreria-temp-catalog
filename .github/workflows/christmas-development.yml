@@ -1,0 +1,44 @@
+name: Christmas 2026 storefront development QA
+on:
+  push:
+    branches:
+      - development
+  workflow_dispatch:
+
+jobs:
+  christmas-browser-smoke:
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install application and browser test dependencies
+        run: |
+          npm ci
+          npm install --no-save playwright@1.56.1
+      - name: Start storefront
+        run: |
+          npm start > /tmp/christmas-dev.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:3000/ > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/christmas-dev.log
+          exit 1
+      - name: Test Christmas storefront in real Chromium
+        run: node tests/christmas-browser.cjs
+      - name: Upload real browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: christmas-development-previews
+          path: artifacts/christmas-*.png
+          if-no-files-found: ignore
+      - name: Show server log on failure
+        if: failure()
+        run: cat /tmp/christmas-dev.log || true
