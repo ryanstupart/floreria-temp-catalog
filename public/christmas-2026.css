@@ -183,3 +183,43 @@ footer p:last-child{color:#cbd9c6;font-size:12px;margin:0}
 /* User-managed pause covers ambient lighting as well as snowfall. */
 .christmas-quiet .christmas-lights span{animation:none!important;box-shadow:0 0 3px 1px rgba(241,203,134,.24)!important;opacity:.65}
 @keyframes christmas-snow-fall{0%{opacity:0;transform:translate3d(0,-20px,0) rotate(0)}12%{opacity:.57}82%{opacity:.48}100%{opacity:0;transform:translate3d(var(--snow-drift,60px),var(--snow-length,850px),0) rotate(130deg)}}
+
+/* Snowfall v2: dedicated transparent layer overlays the hero without blocking
+   links or forms. Initial flakes enter mid-flight and stay visible. */
+.christmas-hero .christmas-hero-snow{
+  position:absolute;inset:0;z-index:6;overflow:hidden;pointer-events:none;
+  contain:layout paint;
+}
+.christmas-hero-snow .christmas-snowflake{
+  position:absolute;top:-24px;z-index:auto;display:block;border-radius:50%;
+  pointer-events:none;opacity:0;line-height:1;text-align:center;
+  font-size:var(--snow-size,7px);color:#fffefa;
+  animation:christmas-snow-drift var(--snow-duration,17s) linear both;
+  will-change:transform,opacity;
+}
+.christmas-snowflake--dot{
+  width:var(--snow-size,5px);height:var(--snow-size,5px);
+  background:rgba(255,254,246,.95);
+  box-shadow:0 0 8px 2px rgba(247,245,230,.24);
+}
+.christmas-snowflake--crystal{
+  color:#fffefa!important;
+  font-family:Georgia,serif;
+  text-shadow:0 0 7px rgba(255,255,255,.64),0 1px 2px rgba(17,55,42,.24);
+}
+.christmas-snowflake--star{
+  color:#f6e6bd!important;
+  font-family:Georgia,serif;
+  text-shadow:0 0 8px rgba(249,223,160,.63);
+}
+@keyframes christmas-snow-drift{
+  0%{transform:translate3d(0,-25px,0) rotate(-25deg);opacity:0}
+  7%{opacity:.76}
+  80%{opacity:.82}
+  96%{opacity:.68}
+  100%{transform:translate3d(var(--snow-drift,40px),var(--snow-length,900px),0) rotate(95deg);opacity:0}
+}
+@media(prefers-reduced-motion:reduce){
+  .christmas-hero .christmas-hero-snow{display:none!important}
+  .christmas-hero-snow .christmas-snowflake{animation:none!important}
+}
