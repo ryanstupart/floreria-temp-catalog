@@ -98,7 +98,9 @@ const {chromium}=require('playwright');
 
   const home=await browser.newPage();
   await home.goto('http://127.0.0.1:3000/',{waitUntil:'domcontentloaded',timeout:30000});
-  assert.ok(await home.locator('a[href="/bouquet-builder.html"]').count()>0);
-  console.log('PASS storefront navigation into the development-only bouquet builder');
+  // Bouquet Atelier is intentionally shelved from the seasonal storefront, but
+  // remains directly accessible on the development preview for later testing.
+  assert.equal(await home.locator('a[href="/bouquet-builder.html"]').count(),0);
+  console.log('PASS shelved bouquet builder remains usable at its direct development URL');
  } finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
