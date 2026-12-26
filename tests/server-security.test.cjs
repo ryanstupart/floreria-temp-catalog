@@ -35,6 +35,9 @@ function request(route,{method="GET",json,cookie,csrf,headers={}}={}){
 test("Storefront is available and sends protective headers",async()=>{
   const r=await request("/");
   assert.equal(r.status,200);
+  const health=await request("/healthz");
+  assert.equal(health.status,200);
+  assert.deepEqual(await health.json(),{status:"ok"});
   const html=await r.text();
   assert.match(html,/Florería Florentina/);
   assert.equal(html.includes('<form id="contactForm"'),false);
@@ -50,7 +53,9 @@ test("No anonymous inquiry writes; local fallback catalog stays accessible",asyn
   for(const route of ["/api/inquiries","/api/inquiries-disabled"]){
     assert.equal((await request(route,{method:"POST",json:{name:"probe",email:"demo@invalid.test",message:"not written"}})).status,410);
   }
-  assert.equal(fs.readFileSync(path.join(__dirname,"../data/inquiries.json"),"utf8").trim(),"[]");
+  const legacyPath=path.join(__dirname,"../data/inquiries.json");
+  // This private runtime data file is deliberately not tracked in Git.
+  if (fs.existsSync(legacyPath)) assert.equal(fs.readFileSync(legacyPath,"utf8").trim(),"[]");
 });
 test("Admin sessions are revocable and admin writes require CSRF and same origin",async()=>{
   assert.equal((await request("/api/admin/products")).status,401);
