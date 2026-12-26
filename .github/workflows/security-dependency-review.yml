@@ -35,3 +35,10 @@ jobs:
           node --check server.js
       - name: Check for high and critical audit issues
         run: npm audit --omit=dev --audit-level=high
+      - name: Package audited dependencies for isolated application smoke testing
+        run: tar -czf audited-node-modules.tar.gz node_modules
+      - name: Upload dependency runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: audited-security-dependencies
+          path: audited-node-modules.tar.gz
