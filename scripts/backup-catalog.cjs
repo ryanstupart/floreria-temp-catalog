@@ -19,7 +19,7 @@ const PAGE_SIZE = 500;
 const BUCKET = process.env.SUPABASE_STORAGE_BUCKET || "product-images";
 
 const MAX_EXTERNAL_BYTES = 15 * 1024 * 1024;
-const APPROVED_EXTERNAL_HOSTS = new Set(["images.squarespace-cdn.com"]);
+const APPROVED_EXTERNAL_HOSTS = new Set(["images.squarespace-cdn.com", "static.wixstatic.com"]);
 
 function approvedExternalUrl(raw) {
   const parsed = new URL(raw);
@@ -28,6 +28,22 @@ function approvedExternalUrl(raw) {
     throw new Error("External image hostname is not approved for this backup.");
   }
   return parsed.href;
+}
+
+// Some Squarespace imports keep their original Wix Media Manager filenames.
+// Retry the canonical Wix CDN location only when the basename matches the
+// exact public Wix media-id pattern. This does not modify site product URLs.
+function wixOriginalCandidate(raw) {
+  const source = new URL(approvedExternalUrl(raw));
+  if (source.hostname !== "images.squarespace-cdn.com") return null;
+  let filename;
+  try {
+    filename = decodeURIComponent(source.pathname.split("/").pop() || "");
+  } catch (_) {
+    return null;
+  }
+  if (!/^[a-f0-9]{6}_[a-f0-9]{32}~mv2\.(?:jpg|jpeg|png|webp)$/i.test(filename)) return null;
+  return approvedExternalUrl("https://static.wixstatic.com/media/" + encodeURIComponent(filename));
 }
 
 function imageFormat(bytes, mime) {
@@ -51,6 +67,8 @@ async function downloadExternalImage(raw, fetcher = globalThis.fetch) {
     variant.searchParams.set("format", format);
     if (!urls.includes(variant.href)) urls.push(variant.href);
   }
+  const wixUrl = wixOriginalCandidate(originalUrl);
+  if (wixUrl && !urls.includes(wixUrl)) urls.push(wixUrl);
   let lastError;
   for (const url of urls) {
     const response = await fetcher(approvedExternalUrl(url), {
@@ -286,4 +304,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { assertSafeRoot, safeExtension, storageBackupName, fetchPages, exportCatalog, approvedExternalUrl, imageFormat, downloadExternalImage };
+module.exports = { assertSafeRoot, safeExtension, storageBackupName, fetchPages, exportCatalog, approvedExternalUrl, wixOriginalCandidate, imageFormat, downloadExternalImage };
