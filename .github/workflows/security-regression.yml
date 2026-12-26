@@ -1,9 +1,12 @@
 name: Florentina security regression
 on:
   push:
-    branches: [security/hardening-2026]
+    branches: [main, 'security/**']
   pull_request:
     branches: [main]
+  schedule:
+    # Re-audit dependencies every Monday, even without code changes (UTC).
+    - cron: '0 13 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -25,8 +28,16 @@ jobs:
         run: |
           node --check server.js
           node --check security.js
+          node --check request-guard.js
+          node --check inquiry-store.js
           node --check public/app.js
           node --check public/admin.js
+      - name: Ensure customer inquiry records are not committed
+        run: |
+          if git ls-files --error-unmatch data/inquiries.json >/dev/null 2>&1; then
+            echo "::error::Private inquiry records must not be tracked in Git."
+            exit 1
+          fi
       - name: Test security behavior on local Express server
         run: npm run test:security
       - name: Audit production dependencies
