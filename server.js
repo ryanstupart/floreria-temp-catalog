@@ -5,12 +5,14 @@ const cookieParser = require("cookie-parser");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { Resend } = require("resend");
 const multer = require("multer");
 const { createClient } = require("@supabase/supabase-js");
+const adminSecurity = require("./security");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+app.set("trust proxy", 1);
+app.disable("x-powered-by");
 
 const DATA_FILE = path.join(__dirname, "data", "inquiries.json");
 const LEGACY_PRODUCTS_FILE = path.join(__dirname, "public", "products.js");
@@ -28,33 +30,65 @@ const upload = multer({
   limits: { fileSize: 8 * 1024 * 1024, files: 8 },
   fileFilter: (_req, file, cb) => {
     const allowed = ["image/jpeg", "image/png", "image/webp"];
-    cb(allowed.includes(file.mimetype) ? null : new Error("Only JPEG, PNG, and WebP images are allowed."), allowed.includes(file.mimetype));
+    if (!allowed.includes(file.mimetype)) {
+      const error = new Error("Only JPEG, PNG, and WebP images are allowed.");
+      error.statusCode = 400;
+      return cb(error);
+    }
+    cb(null, true);
   }
 });
 
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || "admin";
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "Flowers1234";
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "temporary-admin-token-change-this";
-const ADMIN_COOKIE = "floreria_admin_access";
-const ADMIN_NAME_COOKIE = "floreria_admin_name";
-
-const ADMIN_USERS = [
-  {
-    username: ADMIN_USERNAME,
-    password: ADMIN_PASSWORD,
-    name: "Admin"
-  },
-  {
-    username: "Yajaira123",
-    password: "Flowers1234",
-    name: "Yajaira"
+// Defense-in-depth headers. CSP allows existing inline stylesheet declarations,
+// but blocks inline JavaScript, plugins and cross-origin frame embedding.
+app.use((req, res, next) => {
+  res.set({
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Content-Security-Policy": [
+      "default-src 'self'",
+      "script-src 'self'",
+      "script-src-attr 'none'",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com data:",
+      "img-src 'self' data: blob: https:",
+      "connect-src 'self'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'"
+    ].join("; ")
+  });
+  if (process.env.NODE_ENV === "production" || process.env.RENDER) {
+    res.set("Strict-Transport-Security", "max-age=31536000");
   }
-];
+  next();
+});
 
-app.use(express.json({ limit: "2mb" }));
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "100kb" }));
+app.use(express.urlencoded({ extended: false, limit: "100kb" }));
 app.use(cookieParser());
-app.use(express.static(path.join(__dirname, "public")));
+app.use("/api/admin", adminSecurity.protectAdmin);
+// When Supabase is configured, do not expose stale bundled/hidden catalog data.
+app.use((req, res, next) => {
+  if ((process.env.NODE_ENV === "production" || process.env.RENDER) &&
+      ["/api/products/legacy", "/products.js"].includes(req.path)) {
+    return res.sendStatus(404);
+  }
+  next();
+});
+app.use(express.static(path.join(__dirname, "public"), {
+  index: "index.html",
+  dotfiles: "deny",
+  etag: true,
+  maxAge: 0,
+  setHeaders(res, filePath) {
+    if (/\.(html|js|webmanifest)$/.test(filePath)) res.setHeader("Cache-Control", "no-cache");
+  }
+}));
 
 
 function ensureSupabase(res) {
@@ -101,8 +135,7 @@ async function fetchDbProducts({ includeHidden = false } = {}) {
   return (data || []).map(mapDbProduct);
 }
 
-function safeStorageName(originalName) {
-  const ext = path.extname(originalName || "").toLowerCase() || ".jpg";
+function safeStorageName(originalName, ext = ".jpg") {
   const base = path.basename(originalName || "image", ext)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -111,8 +144,30 @@ function safeStorageName(originalName) {
   return `${Date.now()}-${crypto.randomUUID()}-${base}${ext}`;
 }
 
+function inspectImage(file) {
+  const bytes = file.buffer;
+  if (!Buffer.isBuffer(bytes) || bytes.length < 12) return null;
+  let format = null;
+  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
+      bytes.toString("ascii", 12, 16) === "IHDR") {
+    format = { ext: ".png", mime: "image/png" };
+  } else if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    format = { ext: ".jpg", mime: "image/jpeg" };
+  } else if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") {
+    format = { ext: ".webp", mime: "image/webp" };
+  }
+  return format && format.mime === file.mimetype ? format : null;
+}
+
 async function uploadProductFiles(productId, files) {
   if (!files.length) return [];
+  // Validate every file before uploading any of them; reject disguised HTML/SVG.
+  const formats = files.map(inspectImage);
+  if (formats.some(format => !format)) {
+    const error = new Error("Upload an actual JPEG, PNG, or WebP image.");
+    error.statusCode = 400;
+    throw error;
+  }
 
   const { data: existingImages, error: existingError } = await supabase
     .from("product_images")
@@ -132,12 +187,12 @@ async function uploadProductFiles(productId, files) {
   try {
     for (let index = 0; index < files.length; index += 1) {
       const file = files[index];
-      const storagePath = `${productId}/${safeStorageName(file.originalname)}`;
+      const storagePath = `${productId}/${safeStorageName(file.originalname, formats[index].ext)}`;
 
       const { error: uploadError } = await supabase.storage
         .from(STORAGE_BUCKET)
         .upload(storagePath, file.buffer, {
-          contentType: file.mimetype,
+          contentType: formats[index].mime,
           cacheControl: "3600",
           upsert: false
         });
@@ -195,181 +250,23 @@ function writeInquiries(inquiries) {
   fs.writeFileSync(DATA_FILE, JSON.stringify(inquiries, null, 2));
 }
 
-function requireAdmin(req, res, next) {
-  if (req.cookies[ADMIN_COOKIE] === ADMIN_TOKEN) return next();
-  return res.status(401).json({ error: "Unauthorized" });
-}
-
-function sanitize(value) {
-  return String(value || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
-
-function productImageHtml(inquiry) {
-  if (!inquiry.productImage) return "";
-  return `
-    <tr>
-      <td style="padding:16px 0;">
-        <img src="${sanitize(inquiry.productImage)}" alt="${sanitize(inquiry.productTitle || "Product")}" style="width:100%;max-width:420px;border-radius:18px;display:block;">
-      </td>
-    </tr>
-  `;
-}
-
-function emailShell(title, subtitle, bodyHtml) {
-  return `
-  <div style="margin:0;padding:0;background:#fff8f3;font-family:Arial,sans-serif;color:#2f2825;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#fff8f3;padding:28px 12px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:680px;background:#ffffff;border-radius:24px;overflow:hidden;box-shadow:0 12px 34px rgba(47,40,37,.10);">
-            <tr>
-              <td style="background:linear-gradient(135deg,#7a4b57,#b85c68);padding:34px 28px;text-align:center;color:white;">
-                <div style="font-family:Georgia,serif;font-size:34px;font-weight:800;line-height:1.05;">Floreria Florentina</div>
-                <div style="margin-top:10px;font-size:14px;letter-spacing:.08em;text-transform:uppercase;">${title}</div>
-                <div style="margin-top:8px;font-size:15px;opacity:.92;">${subtitle}</div>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:30px 28px;">
-                ${bodyHtml}
-              </td>
-            </tr>
-            <tr>
-              <td style="background:#fff8f3;padding:22px 28px;text-align:center;color:#6f625d;font-size:14px;line-height:1.6;">
-                <strong>Floreria Florentina LLC</strong><br>
-                3303 Chamblee Dunwoody Rd., Chamblee, Georgia 30341<br>
-                770-873-6614 · floreriaflorentina4@gmail.com
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </div>`;
-}
-
-function detailTable(inquiry) {
-  return `
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:18px 0;background:#fff8f3;border-radius:16px;overflow:hidden;">
-      <tr><td style="padding:12px 16px;border-bottom:1px solid #ead8d5;"><strong>Name / Nombre:</strong></td><td style="padding:12px 16px;border-bottom:1px solid #ead8d5;">${sanitize(inquiry.name)}</td></tr>
-      <tr><td style="padding:12px 16px;border-bottom:1px solid #ead8d5;"><strong>Email / Correo:</strong></td><td style="padding:12px 16px;border-bottom:1px solid #ead8d5;">${sanitize(inquiry.email)}</td></tr>
-      <tr><td style="padding:12px 16px;border-bottom:1px solid #ead8d5;"><strong>Phone / Teléfono:</strong></td><td style="padding:12px 16px;border-bottom:1px solid #ead8d5;">${sanitize(inquiry.phone || "N/A")}</td></tr>
-      <tr><td style="padding:12px 16px;border-bottom:1px solid #ead8d5;"><strong>Product / Producto:</strong></td><td style="padding:12px 16px;border-bottom:1px solid #ead8d5;">${sanitize(inquiry.productTitle || "General Contact / Contacto General")}</td></tr>
-      <tr><td style="padding:12px 16px;"><strong>Message / Mensaje:</strong></td><td style="padding:12px 16px;">${sanitize(inquiry.message).replace(/\n/g, "<br>")}</td></tr>
-    </table>
-  `;
-}
-
-function adminPortalUrl() {
-  const baseUrl = process.env.PUBLIC_SITE_URL || "https://floreriaflorentina.com";
-  return `${baseUrl.replace(/\/$/, "")}/admin`;
-}
-
-async function sendInquiryEmail(inquiry) {
-  if (!process.env.RESEND_API_KEY) {
-    console.log("RESEND_API_KEY not configured. Inquiry saved only.");
-    return;
-  }
-
-  const resend = new Resend(process.env.RESEND_API_KEY);
-  const from = process.env.EMAIL_FROM || "Floreria Florentina <floreriaflorentina4@gmail.com>";
-  const adminTo = process.env.EMAIL_TO || "ryanstupart@gmail.com";
-
-  const isProduct = inquiry.type === "product";
-  const productLine = inquiry.productTitle ? ` about ${inquiry.productTitle}` : "";
-  const productLineSpanish = inquiry.productTitle ? ` sobre ${inquiry.productTitle}` : "";
-
-  const customerBody = emailShell(
-    isProduct ? "Product Inquiry Received / Solicitud Recibida" : "Message Received / Mensaje Recibido",
-    "Thank you for choosing Floreria Florentina · Gracias por elegir Floreria Florentina",
-    `
-      <h2 style="font-family:Georgia,serif;color:#7a4b57;margin:0 0 12px;">Thank you for contacting us.</h2>
-      <p style="font-size:16px;line-height:1.7;margin:0 0 14px;">
-        Thank you for choosing Floreria Florentina. We received your ${isProduct ? "product inquiry" : "message"}${productLine}. Our team will review it and contact you soon.
-      </p>
-      <p style="font-size:16px;line-height:1.7;margin:0 0 18px;color:#5d5552;">
-        Gracias por elegir Floreria Florentina. Hemos recibido su ${isProduct ? "solicitud de producto" : "mensaje"}${productLineSpanish}. Nuestro equipo lo revisará y se comunicará con usted pronto.
-      </p>
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
-        ${productImageHtml(inquiry)}
-      </table>
-      ${detailTable(inquiry)}
-      <p style="font-size:15px;line-height:1.7;color:#5d5552;margin-top:20px;">
-        If you need immediate assistance, please contact us directly.<br>
-        Si necesita asistencia inmediata, comuníquese directamente con nosotros.
-      </p>
-    `
-  );
-
-  const adminBody = emailShell(
-    isProduct ? "New Product Inquiry / Nueva Solicitud de Producto" : "New Contact Lead / Nuevo Lead de Contacto",
-    "A new customer inquiry was submitted · Se recibió una nueva solicitud",
-    `
-      <h2 style="font-family:Georgia,serif;color:#7a4b57;margin:0 0 12px;">
-        ${isProduct ? "You received a new product inquiry." : "You received a new contact lead."}
-      </h2>
-      <p style="font-size:16px;line-height:1.7;margin:0 0 14px;">
-        A customer submitted a new ${isProduct ? "product inquiry" : "contact form message"}. Details are below.
-      </p>
-      <p style="font-size:16px;line-height:1.7;margin:0 0 18px;color:#5d5552;">
-        Un cliente envió una nueva ${isProduct ? "solicitud de producto" : "solicitud de contacto"}. Los detalles están abajo.
-      </p>
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
-        ${productImageHtml(inquiry)}
-      </table>
-      ${detailTable(inquiry)}
-      <div style="text-align:center;margin-top:26px;">
-        <a href="${sanitize(adminPortalUrl())}" style="display:inline-block;background:#b85c68;color:white;text-decoration:none;padding:14px 22px;border-radius:999px;font-weight:800;">
-          View in Admin Portal / Ver en Portal Admin
-        </a>
-      </div>
-    `
-  );
-
-  const sendTasks = [
-    resend.emails.send({
-      from,
-      to: adminTo,
-      subject: isProduct
-        ? `New Product Inquiry: ${inquiry.productTitle || "Product"}`
-        : "New Contact Lead: Floreria Florentina",
-      html: adminBody
-    })
-  ];
-
-  if (inquiry.email) {
-    sendTasks.push(
-      resend.emails.send({
-        from,
-        to: inquiry.email,
-        replyTo: "floreriaflorentina4@gmail.com",
-        subject: isProduct
-          ? `We received your inquiry: ${inquiry.productTitle || "Floreria Florentina"}`
-          : "Thank you for contacting Floreria Florentina",
-        html: customerBody
-      })
-    );
-  }
-
-  await Promise.all(sendTasks);
-}
-
-
+// The old shared admin token and hardcoded passwords were removed.
+// All /api/admin requests pass through adminSecurity.protectAdmin.
 // Public product catalog. Uses Supabase when configured and falls back to the bundled catalog.
 app.get("/api/products", async (_req, res) => {
   res.set("Cache-Control", "no-store");
   const legacyProducts = loadLegacyProducts();
   try {
-    if (!supabase) return res.json(legacyProducts);
-    const products = await fetchDbProducts();
-    return res.json(products.length ? products : legacyProducts);
+    if (!supabase) {
+      if (process.env.NODE_ENV === "production" || process.env.RENDER) {
+        return res.status(503).json({ error: "Catalog temporarily unavailable." });
+      }
+      return res.json(legacyProducts);
+    }
+    return res.json(await fetchDbProducts());
   } catch (error) {
-    console.error("Product load failed:", error);
-    return res.json(legacyProducts);
+    console.error("Product load failed:", error.message);
+    return res.status(503).json({ error: "Catalog temporarily unavailable." });
   }
 });
 
@@ -378,28 +275,58 @@ app.get("/api/products/legacy", (_req, res) => {
   return res.json(loadLegacyProducts());
 });
 
-app.get("/api/admin/products", requireAdmin, async (_req, res) => {
+app.get("/api/admin/products", async (_req, res) => {
   if (!ensureSupabase(res)) return;
   try {
     return res.json(await fetchDbProducts({ includeHidden: true }));
   } catch (error) {
     console.error(error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "The operation could not be completed." });
   }
 });
 
-app.post("/api/admin/products", requireAdmin, upload.array("photos", 8), async (req, res) => {
+function productFields(body, editing = false) {
+  const result = {};
+  if (!editing || body.name !== undefined) {
+    if (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 150)
+      return { error: "Product name must be between 1 and 150 characters." };
+    result.name = body.name.trim();
+  }
+  if (!editing || body.description !== undefined) {
+    if (typeof body.description !== "string" && body.description !== undefined)
+      return { error: "Product description must be text." };
+    const description = (body.description || "").trim();
+    if (description.length > 10000) return { error: "Description must not exceed 10,000 characters." };
+    result.description = description;
+  }
+  if (!editing || body.price !== undefined) {
+    const value = typeof body.price === "string" ? body.price.trim() : "";
+    if (!/^(?:0|[1-9]\d{0,4})(?:\.\d{1,2})?$/.test(value))
+      return { error: "Enter a valid price between $0 and $99,999.99." };
+    result.price = Number(value);
+  }
+  if (!editing || body.is_visible !== undefined) {
+    if (body.is_visible !== undefined && !["true", "false"].includes(String(body.is_visible)))
+      return { error: "Invalid visibility value." };
+    result.is_visible = String(body.is_visible) !== "false";
+  }
+  return { fields: result };
+}
+
+function validateProductId(req, res, next) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id))
+    return res.status(400).json({ error: "Invalid product ID." });
+  next();
+}
+
+app.post("/api/admin/products", upload.array("photos", 8), async (req, res) => {
   if (!ensureSupabase(res)) return;
 
-  const name = String(req.body.name || "").trim();
-  const description = String(req.body.description || "").trim();
-  const price = Number(req.body.price);
-  const isVisible = String(req.body.is_visible) !== "false";
+  const validated = productFields(req.body);
+  if (validated.error) return res.status(400).json({ error: validated.error });
+  const { name, description, price, is_visible: isVisible } = validated.fields;
   const files = req.files || [];
 
-  if (!name || !Number.isFinite(price) || price < 0) {
-    return res.status(400).json({ error: "A product name and valid price are required." });
-  }
   if (!files.length) {
     return res.status(400).json({
       error: "Please select at least one JPEG, PNG, or WebP product photo."
@@ -438,23 +365,15 @@ app.post("/api/admin/products", requireAdmin, upload.array("photos", 8), async (
       }
     }
 
-    return res.status(500).json({
-      error: error.message || "The product could not be saved."
-    });
+    return res.status(500).json({ error: "The product could not be saved." });
   }
 });
 
-app.patch("/api/admin/products/:id", requireAdmin, upload.array("photos", 8), async (req, res) => {
+app.patch("/api/admin/products/:id", validateProductId, upload.array("photos", 8), async (req, res) => {
   if (!ensureSupabase(res)) return;
-  const updates = {};
-  if (req.body.name !== undefined) updates.name = String(req.body.name).trim();
-  if (req.body.description !== undefined) updates.description = String(req.body.description).trim();
-  if (req.body.price !== undefined) {
-    const price = Number(req.body.price);
-    if (!Number.isFinite(price) || price < 0) return res.status(400).json({ error: "Enter a valid price." });
-    updates.price = price;
-  }
-  if (req.body.is_visible !== undefined) updates.is_visible = String(req.body.is_visible) === "true";
+  const validated = productFields(req.body, true);
+  if (validated.error) return res.status(400).json({ error: validated.error });
+  const updates = validated.fields;
   try {
     if (Object.keys(updates).length) {
       const { error } = await supabase.from("products").update(updates).eq("id", req.params.id);
@@ -467,11 +386,11 @@ app.patch("/api/admin/products/:id", requireAdmin, upload.array("photos", 8), as
     return res.json(product);
   } catch (error) {
     console.error(error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "The operation could not be completed." });
   }
 });
 
-app.delete("/api/admin/products/:id/images", requireAdmin, async (req, res) => {
+app.delete("/api/admin/products/:id/images", validateProductId, async (req, res) => {
   if (!ensureSupabase(res)) return;
   const imageUrl = String(req.body.imageUrl || "");
   try {
@@ -484,11 +403,11 @@ app.delete("/api/admin/products/:id/images", requireAdmin, async (req, res) => {
     if (error) throw error;
     return res.json({ success: true });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "The operation could not be completed." });
   }
 });
 
-app.delete("/api/admin/products/:id", requireAdmin, async (req, res) => {
+app.delete("/api/admin/products/:id", validateProductId, async (req, res) => {
   if (!ensureSupabase(res)) return;
   try {
     const { data: images, error: imageError } = await supabase.from("product_images").select("storage_path").eq("product_id", req.params.id);
@@ -499,11 +418,11 @@ app.delete("/api/admin/products/:id", requireAdmin, async (req, res) => {
     if (error) throw error;
     return res.json({ success: true });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "The operation could not be completed." });
   }
 });
 
-app.post("/api/admin/products/import-legacy", requireAdmin, async (_req, res) => {
+app.post("/api/admin/products/import-legacy", async (_req, res) => {
   if (!ensureSupabase(res)) return;
   try {
     const legacy = loadLegacyProducts().filter((p) => !/test/i.test(p.title || ""));
@@ -533,87 +452,28 @@ app.post("/api/admin/products/import-legacy", requireAdmin, async (_req, res) =>
     return res.json({ success: true, imported });
   } catch (error) {
     console.error(error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "The operation could not be completed." });
   }
 });
 
-app.post("/api/inquiries", async (_req, res) => {
-  return res.status(410).json({ error: "Online inquiry forms are currently disabled. Please call, email, or use WhatsApp." });
+// Public inquiries remain disabled following the earlier spam incident.
+// Never leave a write-capable endpoint under a "disabled"-sounding name.
+const inquiriesDisabled = (_req, res) => res.status(410).json({
+  error: "Online inquiry forms are currently disabled. Please call, email, or use WhatsApp."
 });
+app.post("/api/inquiries", inquiriesDisabled);
+app.post("/api/inquiries-disabled", inquiriesDisabled);
 
-app.post("/api/inquiries-disabled", async (req, res) => {
-  const { type, productId, productTitle, productImage, name, email, phone, message } = req.body;
+app.post("/api/admin/login", adminSecurity.login);
+app.get("/api/admin/session", adminSecurity.session);
+app.post("/api/admin/logout", adminSecurity.logout);
 
-  if (!name || !email || !message) {
-    return res.status(400).json({
-      error: "Name, email, and message are required."
-    });
-  }
-
-  const inquiry = {
-    id: crypto.randomUUID(),
-    type: type || "general",
-    productId: productId || "",
-    productTitle: productTitle || "",
-    productImage: productImage || "",
-    name,
-    email,
-    phone: phone || "",
-    message,
-    status: "new",
-    statusLabel: "New / Nuevo",
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  };
-
-  const inquiries = readInquiries();
-  inquiries.unshift(inquiry);
-  writeInquiries(inquiries);
-
-  try {
-    await sendInquiryEmail(inquiry);
-  } catch (error) {
-    console.error("Email send failed:", error);
-  }
-
-  return res.json({ success: true, inquiry });
-});
-
-app.post("/api/admin/login", (req, res) => {
-  const { username, password } = req.body;
-  const user = ADMIN_USERS.find((item) => item.username === username && item.password === password);
-
-  if (user) {
-    res.cookie(ADMIN_COOKIE, ADMIN_TOKEN, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 1000 * 60 * 60 * 8
-    });
-    res.cookie(ADMIN_NAME_COOKIE, user.name, {
-      httpOnly: false,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 1000 * 60 * 60 * 8
-    });
-    return res.json({ success: true, name: user.name });
-  }
-
-  return res.status(401).json({ error: "Invalid login." });
-});
-
-app.post("/api/admin/logout", (req, res) => {
-  res.clearCookie(ADMIN_COOKIE);
-  res.clearCookie(ADMIN_NAME_COOKIE);
-  return res.json({ success: true });
-});
-
-app.get("/api/admin/inquiries", requireAdmin, (req, res) => {
+app.get("/api/admin/inquiries", (req, res) => {
   const visibleInquiries = readInquiries().filter((item) => item.status !== "completed");
   return res.json(visibleInquiries);
 });
 
-app.patch("/api/admin/inquiries/:id", requireAdmin, (req, res) => {
+app.patch("/api/admin/inquiries/:id", (req, res) => {
   const allowed = {
     new: "New / Nuevo",
     in_progress: "In Progress / En progreso",
@@ -642,7 +502,7 @@ app.patch("/api/admin/inquiries/:id", requireAdmin, (req, res) => {
   return res.json({ success: true, inquiry });
 });
 
-app.delete("/api/admin/inquiries/:id", requireAdmin, (req, res) => {
+app.delete("/api/admin/inquiries/:id", (req, res) => {
   const inquiries = readInquiries();
   const filtered = inquiries.filter((item) => item.id !== req.params.id);
 
@@ -673,11 +533,16 @@ app.use((error, _req, res, _next) => {
     });
   }
 
-  return res.status(400).json({
-    error: error.message || "The request could not be completed."
-  });
+  if (error.statusCode === 400) return res.status(400).json({ error: error.message });
+  if (error.type === "entity.too.large" || error.status === 413) {
+    return res.status(413).json({ error: "Request body is too large." });
+  }
+  return res.status(500).json({ error: "The request could not be completed." });
 });
 
-app.listen(PORT, () => {
-  console.log(`Floreria Florentina app running at http://localhost:${PORT}`);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Floreria Florentina app running at http://localhost:${PORT}`);
+  });
+}
+module.exports = { app, inspectImage, productFields };

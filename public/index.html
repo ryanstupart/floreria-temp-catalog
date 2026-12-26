@@ -187,16 +187,16 @@
         </p>
       </div>
 
-      <form id="contactForm" class="form-card">
-        <h3>Send a Message / Enviar Mensaje</h3>
-        <input type="hidden" name="type" value="contact" />
-        <label>Name / Nombre<input name="name" required /></label>
-        <label>Email / Correo<input name="email" type="email" required /></label>
-        <label>Phone / Teléfono<input name="phone" /></label>
-        <label>Message / Mensaje<textarea name="message" required></textarea></label>
-        <button type="submit">Send Message / Enviar Mensaje</button>
-        <p class="form-status"></p>
-      </form>
+      <div class="form-card contact-direct-options">
+        <h3>Contact Our Flower Shop / Contáctenos</h3>
+        <p>Our online message form is currently disabled to protect customers from spam. For questions or arrangements, please contact us directly.</p>
+        <p class="spanish">El formulario de mensajes no está disponible por el momento. Para consultas o arreglos, comuníquese directamente con nosotros.</p>
+        <div class="direct-contact-links">
+          <a href="tel:+17708736614">Call / Llamar</a>
+          <a href="mailto:floreriaflorentina4@gmail.com">Email / Correo</a>
+          <a href="https://wa.me/17708736614" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+        </div>
+      </div>
     </section>
   </main>
 
@@ -214,7 +214,7 @@
       <div class="success-icon">✓</div>
       <h2 id="successTitle">Message Sent Successfully / Mensaje enviado correctamente</h2>
       <p id="successMessage">Thank you for contacting Floreria Florentina. Gracias por contactar a Floreria Florentina.</p>
-      <button type="button" onclick="closeSuccessPopup()">Close / Cerrar</button>
+      <button type="button">Close / Cerrar</button>
     </div>
   </div>
 
@@ -224,7 +224,6 @@
   </footer>
 
   <script src="/christmas-effects.js" defer></script>
-  <script src="/products.js"></script>
   <script src="/app.js"></script>
 
 <a class="floating-whatsapp" target="_blank" href="https://wa.me/17708736614?text=Hello!%20I'm%20interested%20in%20a%20flower%20arrangement.%20/%20Hola,%20me%20interesa%20un%20arreglo%20floral.">💬</a>

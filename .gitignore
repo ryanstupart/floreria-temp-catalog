@@ -1,3 +1,11 @@
-node_modules
+node_modules/
 .env
+.env.*
+!.env.example
 .DS_Store
+npm-debug.log*
+coverage/
+artifacts/
+playwright-report/
+test-results/
+data/inquiries.json
