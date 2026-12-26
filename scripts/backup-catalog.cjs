@@ -46,6 +46,24 @@ function wixOriginalCandidate(raw) {
   return approvedExternalUrl("https://static.wixstatic.com/media/" + encodeURIComponent(filename));
 }
 
+// Some historical catalog rows have the identical CDN URL repeated two or
+// three times with spaces between copies. Accept only identical, explicitly
+// allowlisted URL repetitions; never silently choose between different images.
+function canonicalCatalogImageUrl(raw) {
+  if (typeof raw !== "string" || raw.length > 8192) {
+    throw new Error("Catalog image URL is missing or unreasonably long.");
+  }
+  const pieces = raw.trim().split(/\\s+/).filter(Boolean);
+  if (!pieces.length || pieces.length > 8) {
+    throw new Error("Invalid number of catalog image URLs.");
+  }
+  const urls = pieces.map(approvedExternalUrl);
+  if (new Set(urls).size !== 1) {
+    throw new Error("Catalog image record contains different URLs; manual review required.");
+  }
+  return urls[0];
+}
+
 function imageFormat(bytes, mime) {
   if (mime === "image/jpeg" && bytes.length >= 3 &&
       bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return ".jpg";
@@ -58,7 +76,7 @@ function imageFormat(bytes, mime) {
 }
 
 async function downloadExternalImage(raw, fetcher = globalThis.fetch) {
-  const originalUrl = approvedExternalUrl(raw);
+  const originalUrl = canonicalCatalogImageUrl(raw);
   // Squarespace publishes explicit image-size URL variants. Some originals
   // return 400 while a supported size variant can still be retrieved.
   const urls = [originalUrl];
@@ -304,4 +322,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { assertSafeRoot, safeExtension, storageBackupName, fetchPages, exportCatalog, approvedExternalUrl, wixOriginalCandidate, imageFormat, downloadExternalImage };
+module.exports = { assertSafeRoot, safeExtension, storageBackupName, fetchPages, exportCatalog, approvedExternalUrl, canonicalCatalogImageUrl, wixOriginalCandidate, imageFormat, downloadExternalImage };
