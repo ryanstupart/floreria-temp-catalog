@@ -30,6 +30,7 @@ jobs:
           node --check security.js
           node --check request-guard.js
           node --check inquiry-store.js
+          node --check scripts/backup-catalog.cjs
           node --check public/app.js
           node --check public/admin.js
       - name: Ensure customer inquiry records are not committed
