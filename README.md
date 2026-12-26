@@ -47,3 +47,17 @@ Development service and production branch should remain separate. Do not force-m
 ## Security notes
 
 See `SECURITY_AUDIT.md` for findings, test coverage, and residual issues.
+
+
+## Follow-up security protections (Phase 2)
+
+The proposed `security/phase2-defense-in-depth` branch introduces bounded API request budgets, safer historical inquiry storage, new security monitoring events, weekly dependency scanning, and an optional public `/healthz` liveness endpoint.
+
+- `GET /healthz` returns `{"status":"ok"}` without exposing secrets. It checks whether the Node server is running, not whether Supabase is available.
+- Public `/api/products` requests are limited to **90 requests per minute per IP**; `/api/admin` requests are limited to **300 requests per five minutes per IP**. Excessive requests get HTTP 429 with a `Retry-After` header. The password-guess guard remains stricter. These limits are stored in memory and are not sufficient for a distributed DDoS.
+- Historical inquiries can optionally use `INQUIRY_DATA_FILE` pointing to a private persistent, backed-up storage path. File writes are atomic, permissions are private on Unix-like systems, and corrupt inquiry JSON is not replaced with an empty list.
+- The empty `data/inquiries.json` file is no longer tracked in Git. It was already excluded by `.gitignore`; past commits are unchanged.
+- `npm run test:security` covers the request budgets and inquiry store in addition to the existing security checks.
+- Refer to `docs/SECURITY_OPERATIONS.md` and `docs/supabase-readonly-security-audit.sql` for the remaining manual Supabase, recovery, photo metadata and account-access checks.
+
+These phase-two changes should be reviewed and tested against a **staging** environment before merging into production. They do not automatically reopen public inquiry forms or change the live database.
