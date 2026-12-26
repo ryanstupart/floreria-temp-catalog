@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "test:security": "node --test tests/security.test.cjs",
+    "test:security": "node --test tests/security.test.cjs tests/server-security.test.cjs",
     "audit:security": "npm audit --omit=dev --audit-level=moderate"
   },
   "dependencies": {
