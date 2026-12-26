@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { createRateLimiter } = require("../request-guard");
 const { createInquiryStore } = require("../inquiry-store");
+const { removeStoredPhotos } = require("../storage-security");
 
 function makeResponse() {
   return {
@@ -79,4 +80,22 @@ test("Historical inquiry store rejects non-array documents", () => {
     fs.writeFileSync(file,'{"objects": []}');
     assert.throws(()=>createInquiryStore(file).read(),/not an array/);
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+});
+
+test("Product photo cleanup reports failures and ignores null legacy URLs", async () => {
+  const calls = [];
+  const storage = {from(bucket) {
+    assert.equal(bucket, "product-images");
+    return {remove:async(paths)=>{
+      calls.push(paths);
+      return { data: [], error: null };
+    }};
+  }};
+  assert.deepEqual(await removeStoredPhotos(storage,"product-images",[null,"",undefined]),{removed:0});
+  assert.equal(calls.length,0);
+  assert.deepEqual(await removeStoredPhotos(storage,"product-images",["p/one.webp","p/one.webp","p/two.jpg"]),{removed:2});
+  assert.deepEqual(calls[0],["p/one.webp","p/two.jpg"]);
+  const failure = {from(){return {remove:async()=>({error:{message:"Storage unavailable"}})};}};
+  await assert.rejects(removeStoredPhotos(failure,"product-images",["p/one.webp"]),/could not delete/i);
+  assert.throws(()=>removeStoredPhotos(storage,"product-images","bad"),TypeError);
 });
