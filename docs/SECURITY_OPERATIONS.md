@@ -1,3 +1,11 @@
+## Confirmed production connection — December 26, 2026
+
+The owner compared the production Render `SUPABASE_URL` hostname with `efskqtgahdvuwdeqskhy.supabase.co` and confirmed they match. Therefore the connected Supabase project's audited permission migration applies to the live application database, not just a separate development database. The matching hostname was user-confirmed, not independently read from Render (which intentionally exposes environment variable names, not secret values).
+
+Post-confirmation read-only checks: **228 products**, **228 product image records**, **0 inquiry records**; `anon` cannot `TRUNCATE` or `INSERT` product rows and cannot `SELECT` inquiry rows; RLS-governed public catalog `SELECT` remains permitted; the server `service_role` retains product insertion. No further live database mutations were performed.
+
+Before releasing Phase 2, run the real backup command on a trusted local computer with the private `.env`, preserve an encrypted off-site copy, and perform authenticated product/photo CRUD checks with nonproduction test records. Do **not** test destructive operations on the 228 live products.
+
 # Florería Florentina — Security Operations & Remaining Owner Checks
 
 _Last updated: December 26, 2026._
