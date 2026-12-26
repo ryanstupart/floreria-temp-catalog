@@ -53,7 +53,7 @@ function canonicalCatalogImageUrl(raw) {
   if (typeof raw !== "string" || raw.length > 8192) {
     throw new Error("Catalog image URL is missing or unreasonably long.");
   }
-  const pieces = raw.trim().split(/\\s+/).filter(Boolean);
+  const pieces = raw.trim().split(/\s+/).filter(Boolean);
   if (!pieces.length || pieces.length > 8) {
     throw new Error("Invalid number of catalog image URLs.");
   }
