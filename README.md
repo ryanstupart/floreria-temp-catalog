@@ -93,3 +93,9 @@ npm run backup:catalog
 ```
 
 To get a complete **metadata-only export** (no images), use `BACKUP_EXTERNAL_IMAGES=0 npm run backup:catalog` on macOS/Linux. This preserves catalog rows and image URLs but **not the photos themselves**. Do not delete previous `.partial`/ `.incomplete` backup directories until their useful files are accounted for.
+
+#### Recovery of Wix-origin photos
+
+In the connected catalog, 225 of 228 product-image links include Wix-style `~mv2` media filenames embedded in Squarespace URLs. If Squarespace returns HTTP 400 or 404 even with a supported image-size parameter, the downloader also attempts the **exact corresponding original** at `https://static.wixstatic.com/media/<wix-media-id>` (with strict hexadecimal filename validation and an explicit host allowlist). The recovered file is saved locally; no production URL or database row is rewritten. This fallback is not guaranteed to work if the original Wix asset is gone.
+
+The export includes `backup_status`, `failed_external_images`, and `downloaded_external_files` in its JSON manifest. A missing image keeps the export explicitly marked `incomplete`, and the script exits with a warning/nonzero status instead of declaring a finished photo backup.
