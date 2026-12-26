@@ -43,7 +43,8 @@ No Supabase policies have been modified by this repository PR.
 - Require multi-factor authentication on GitHub, Render and Supabase accounts.
 - Review collaborator roles and remove stale account access.
 - Sessions and rate limits are in memory. If the Render service scales above one instance, move them to a shared durable store such as Redis before scaling.
-- Review Render logs for login throttling, 403s and unexpected admin activity. Avoid logging passwords, session cookies, hashes, bearer tokens, request bodies or customer messages.
+- Review Render logs for login throttling, 403s and unexpected admin activity. The application emits fixed, privacy-preserving `florentina_auth` events such as `admin_login_throttled`, `admin_csrf_rejected`, and `admin_login_succeeded`. These events intentionally contain no username, IP address, password, hash, cookie, or customer message. Set Render alerts for unusual surges.
+- Avoid logging passwords, session cookies, hashes, bearer tokens, request bodies or customer messages.
 - Consider WAF/CDN-level abuse defenses for distributed traffic spikes; in-process request limiting is not a DDoS mitigation.
 - Restrict `PUBLIC_SITE_URL` and allowed origin settings when adding any new third-party frontend providers.
 
