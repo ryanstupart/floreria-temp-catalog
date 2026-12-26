@@ -10,6 +10,7 @@ const { createClient } = require("@supabase/supabase-js");
 const adminSecurity = require("./security");
 const { createRateLimiter } = require("./request-guard");
 const { createInquiryStore } = require("./inquiry-store");
+const { removeStoredPhotos } = require("./storage-security");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -403,7 +404,7 @@ app.delete("/api/admin/products/:id/images", validateProductId, async (req, res)
       .from("product_images").select("id,storage_path").eq("product_id", req.params.id).eq("image_url", imageUrl).maybeSingle();
     if (findError) throw findError;
     if (!image) return res.status(404).json({ error: "Image not found." });
-    if (image.storage_path) await supabase.storage.from(STORAGE_BUCKET).remove([image.storage_path]);
+    if (image.storage_path) await removeStoredPhotos(supabase.storage, STORAGE_BUCKET, [image.storage_path]);
     const { error } = await supabase.from("product_images").delete().eq("id", image.id);
     if (error) throw error;
     return res.json({ success: true });
@@ -418,7 +419,7 @@ app.delete("/api/admin/products/:id", validateProductId, async (req, res) => {
     const { data: images, error: imageError } = await supabase.from("product_images").select("storage_path").eq("product_id", req.params.id);
     if (imageError) throw imageError;
     const paths = (images || []).map((item) => item.storage_path).filter(Boolean);
-    if (paths.length) await supabase.storage.from(STORAGE_BUCKET).remove(paths);
+    if (paths.length) await removeStoredPhotos(supabase.storage, STORAGE_BUCKET, paths);
     const { error } = await supabase.from("products").delete().eq("id", req.params.id);
     if (error) throw error;
     return res.json({ success: true });
