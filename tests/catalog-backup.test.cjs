@@ -59,10 +59,12 @@ test("Catalog backup writes verified local JSON and Supabase-owned image file", 
     assert.deepEqual(counts, {
       products: 1, product_images: 2,
       downloaded_supabase_files: 1, downloaded_external_files: 0,
-      external_image_urls_not_downloaded: 1
+      external_image_urls_not_downloaded: 1,
+      failed_external_images: 0
     });
     const manifest = JSON.parse(await fs.readFile(path.join(directory, "catalog.json"), "utf8"));
     assert.equal(manifest.project_host, "development-example.supabase.co");
+    assert.equal(manifest.backup_status, "metadata_only");
     assert.equal(manifest.products[0].name, "Roses");
     assert.equal(manifest.stored_files.length, 1);
     const image = await fs.readFile(path.join(directory, manifest.stored_files[0].backup_file));
@@ -145,11 +147,73 @@ test("External Squarespace assets are recorded in catalog backup with hashes", a
     });
     assert.equal(counts.downloaded_external_files,1);
     assert.equal(counts.external_image_urls_not_downloaded,0);
+    assert.equal(counts.failed_external_images,0);
     const manifest=JSON.parse(await fs.readFile(path.join(directory,"catalog.json"),"utf8"));
     assert.equal(manifest.downloaded_external_files.length,1);
     const entry=manifest.downloaded_external_files[0];
     const bytes=await fs.readFile(path.join(directory,entry.backup_file));
     assert.deepEqual(bytes,jpg);
     assert.equal(entry.sha256,crypto.createHash("sha256").update(jpg).digest("hex"));
+  } finally { await fs.rm(temp,{recursive:true,force:true}); }
+});
+
+test("Squarespace HTTP 400 retries only supported format variants", async () => {
+  const url = "https://images.squarespace-cdn.com/content/v1/test/demo.webp";
+  const jpg=Buffer.from([0xff,0xd8,0xff,0x00,0x01,0x02]);
+  const attempts=[];
+  const result=await downloadExternalImage(url,async(requestUrl)=>{
+    attempts.push(requestUrl);
+    if(attempts.length===1) return new Response("bad",{status:400});
+    return new Response(jpg,{status:200,headers:{"content-type":"image/jpeg"}});
+  });
+  assert.equal(attempts.length,2);
+  assert.equal(attempts[0],url);
+  assert.match(attempts[1],/format=1500w/);
+  assert.equal(result.extension,".jpg");
+  assert.equal(result.fetched_url,attempts[1]);
+  const allRejected=[];
+  await assert.rejects(downloadExternalImage(url,async(u)=>{
+    allRejected.push(u);
+    return new Response("bad",{status:400});
+  }),/HTTP 400/);
+  assert.equal(allRejected.length,3);
+});
+
+test("Bad Squarespace photos do not prevent catalog JSON export or hide missing images", async () => {
+  const temp=await fs.mkdtemp(path.join(os.tmpdir(),"florentina-incomplete-cdn-"));
+  const ok="https://images.squarespace-cdn.com/content/v1/example/ok.jpg";
+  const broken="https://images.squarespace-cdn.com/content/v1/example/broken.jpg";
+  const jpg=Buffer.from([0xff,0xd8,0xff,0x00,0x01,0x02]);
+  const client={
+    from(table){return {select(){return this;},order(){return this;},async range(){
+      return {data:table==="products"?[{id:"one"}]:[
+        {id:"broken",product_id:"one",image_url:broken,storage_path:null},
+        {id:"good",product_id:"one",image_url:ok,storage_path:null}
+      ],error:null};
+    }};},
+    storage:{from(){throw new Error("No storage images expected")}}
+  };
+  try {
+    const result=await exportCatalog({
+      client, outputRoot:temp, projectUrl:"https://dev.supabase.co",
+      externalFetcher:async(url)=>{
+        if(url.includes("/broken.jpg")) return new Response("bad",{status:400});
+        return new Response(jpg,{status:200,headers:{"content-type":"image/jpeg"}});
+      }
+    });
+    assert.equal(result.status,"incomplete");
+    assert.match(result.directory,/\.incomplete$/);
+    assert.equal(result.counts.products,1);
+    assert.equal(result.counts.product_images,2);
+    assert.equal(result.counts.downloaded_external_files,1);
+    assert.equal(result.counts.failed_external_images,1);
+    const manifest=JSON.parse(await fs.readFile(path.join(result.directory,"catalog.json"),"utf8"));
+    assert.equal(manifest.backup_status,"incomplete");
+    assert.equal(manifest.failed_external_images.length,1);
+    assert.equal(manifest.failed_external_images[0].image_id,"broken");
+    assert.match(manifest.failed_external_images[0].reason,/HTTP 400/);
+    assert.equal(manifest.downloaded_external_files.length,1);
+    const saved=await fs.readFile(path.join(result.directory,manifest.downloaded_external_files[0].backup_file));
+    assert.deepEqual(saved,jpg);
   } finally { await fs.rm(temp,{recursive:true,force:true}); }
 });
