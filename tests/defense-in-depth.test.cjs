@@ -67,6 +67,7 @@ test("Historical inquiry store does not lose data when it is malformed", () => {
     assert.throws(()=>store.read(),/refusing to overwrite/i);
     assert.equal(fs.readFileSync(file,"utf8"),corrupted);
     assert.throws(()=>store.write("invalid"),TypeError);
+    assert.throws(()=>store.write(records),/refusing to overwrite/i);
     assert.equal(fs.readFileSync(file,"utf8"),corrupted);
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
