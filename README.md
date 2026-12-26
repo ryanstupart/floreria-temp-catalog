@@ -73,7 +73,7 @@ npm ci
 npm run backup:catalog
 ```
 
-This creates `private-backups/florentina-<timestamp>-<random>/` with a verified `catalog.json` and any images stored in your own Supabase Storage bucket. Files hosted elsewhere are **listed but not downloaded**. Backup folders are ignored by Git. Encrypt an off-site copy and use a complete Supabase `db dump` for full database recovery. Never commit secret keys or backup content.
+This creates `private-backups/florentina-<timestamp>-<random>/` with a verified `catalog.json`, Supabase Storage images, and **photographs from the trusted Squarespace image CDN**. External URLs from other hosts are rejected by default rather than silently downloaded. Run `BACKUP_EXTERNAL_IMAGES=0 npm run backup:catalog` only if you intentionally want metadata without the external image files. Backup folders are ignored by Git. Encrypt an off-site copy and use a complete Supabase `db dump` for full database recovery. Never commit secret keys or backup content.
 
 **Important:** The connected Supabase project is `floreria-florentina-dev` at `https://efskqtgahdvuwdeqskhy.supabase.co`. To establish whether the same project serves Render production, visually compare this public hostname with the `SUPABASE_URL` configured on Render's Environment page. The Render plugin intentionally reports only variable names, not their values. Do not disclose your service-role key.
 
