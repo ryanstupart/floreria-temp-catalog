@@ -1,115 +1,49 @@
-# Floreria Florentina Web App — Final Build
+# Florería Florentina — Secure storefront
 
-Public catalog + product inquiries + contact form + admin portal.
+Existing public catalog, Supabase-backed inventory, and florist administration. The online inquiry form is **disabled** until a secure opt-in submission workflow is implemented.
 
-## Local Run
+## Local development
+
+Use **Node.js 20+**:
 
 ```bash
-cd ~/Downloads
-unzip floreria-florentina-final-build.zip
-cd floreria-florentina-web-app
 npm install
 cp .env.example .env
+node scripts/hash-admin-password.cjs
+```
+
+Copy the generated `scrypt:...` hash into `ADMIN_PASSWORD_HASH` in `.env`, set `ADMIN_USERNAME` and run:
+
+```bash
 npm start
 ```
 
-Open:
+Open `http://localhost:3000/` (shop) and `http://localhost:3000/admin` (admin). If Supabase is not configured, the shop uses the legacy catalog for **local testing only**. Admin product management requires Supabase.
 
-```text
-http://localhost:3000
-```
+## Admin security
 
-Admin portal:
+- No built-in usernames/passwords, no fixed token or test credentials. Every administrator needs a distinct, randomly generated password and Scrypt hash.
+- Set `ADMIN_PASSWORD_HASH` and, if needed, `ADMIN_SECONDARY_USERNAME`, `ADMIN_SECONDARY_PASSWORD_HASH`, and `ADMIN_SECONDARY_NAME`.
+- Never paste passwords into chat, commits, screenshots, tickets, or logs. Use the terminal password hasher, a password manager, and Render's secret environment-variable controls.
+- Sessions are random, HttpOnly, Strict SameSite cookies, valid for eight hours. Restarting the single-instance Node process revokes existing sessions; logout revokes its session immediately. All admin write routes require a per-session CSRF header.
+- Login attempts are rate-limited in memory. For multi-instance scale-out, replace in-memory sessions and rate limits with a shared Redis-backed service.
+- Admin login deliberately responds with 503 until a valid hash is configured. Set it **before** shipping these changes to production.
 
-```text
-http://localhost:3000/admin
-```
+## Production migration — do not skip
 
-Default admin:
+1. Rotate all historical admin passwords in Render. Previously published credentials must be considered compromised, even if removed from the current source; they remain in Git history.
+2. Create new, unique Scrypt hashes using `node scripts/hash-admin-password.cjs` locally, then configure `ADMIN_PASSWORD_HASH` and any secondary account hash in the **Render production service** as secret values. Remove old `ADMIN_PASSWORD` and `ADMIN_TOKEN` variables after migration. Do not share actual values.
+3. Back up `data/inquiries.json` and Supabase before changing the production service. Render ephemeral filesystem data is not durable; move historical inquiries to a managed database when feasible.
+4. Install the audited lockfile with `npm ci`. Re-run `npm audit --omit=dev`, `npm run test:security`, and authenticated browser tests before merging.
+5. Deploy from a reviewed security PR only after verification that the admin login and product management work with the new hashes.
+6. Confirm security headers, session expiry, CSRF rejection, and disabled public message endpoints using a browser and API smoke tests.
 
-```text
-username: admin
-password: Flowers1234
-```
+## Dependencies and environment
 
-## GitHub Push
+Express, Multer, cookie-parser, body-parser, proxy-addr and qs have been updated to audited versions. `package-lock.json` was regenerated in GitHub Actions on December 26, 2026. The production-only npm audit on the generated lockfile reported **zero known advisories** at that time. `npm ci` passed in that CI environment. Re-run both checks regularly as advisories change.
 
-```bash
-cd ~/Downloads/floreria-florentina-web-app
+Development service and production branch should remain separate. Do not force-merge unrelated feature branches, especially unfinished bouquet-builder work.
 
-git init
-git add .
-git commit -m "Final Floreria Florentina web app build"
-git branch -M main
-git remote remove origin
-git remote add origin https://github.com/ryanstupart/floreria-temp-catalog.git
-git push -f origin main
-```
+## Security notes
 
-## Render Settings
-
-Use **Web Service**, not Static Site.
-
-```text
-Build Command: npm install
-Start Command: npm start
-```
-
-## Render Environment Variables
-
-```text
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=Flowers1234
-ADMIN_TOKEN=change-this-to-a-long-random-value
-EMAIL_TO=ryanstupart@gmail.com
-EMAIL_FROM=Floreria Florentina <floreriaflorentina4@gmail.com>
-RESEND_API_KEY=your_resend_api_key
-```
-
-## Notes
-
-- Resend domain is assumed verified.
-- For testing, emails are sent to `ryanstupart@gmail.com`.
-- Later, change `EMAIL_TO` to the business inbox if needed.
-- Inquiries are currently stored in `data/inquiries.json`. For long-term production use, move this to a database or persistent disk.
-
-
-## Email Behavior
-
-The app now sends two emails per inquiry:
-
-1. Customer-facing confirmation email
-   - Sent to the customer who submitted the form
-   - English + Spanish
-   - Includes customer details, product name, product image when available, and Floreria contact information
-
-2. Admin notification email
-   - Sent to EMAIL_TO
-   - English + Spanish
-   - Includes inquiry details and admin portal link
-
-Required Render variable:
-
-```text
-PUBLIC_SITE_URL=https://floreriaflorentina.com
-```
-
-
-## Admin Accounts
-
-Default admin:
-username: admin
-password: Flowers1234
-
-Yajaira admin:
-username: Yajaira123
-password: Flowers1234
-
-## Admin Updates
-
-- Admin page has been redesigned.
-- The signed-in user receives a bilingual welcome message.
-- Active statuses are New / Nuevo and In Progress / En progreso.
-- Completed inquiries disappear from the active inquiry list.
-- Admin users can delete inquiries.
-- Successful form submissions now show a bilingual popup confirmation.
+See `SECURITY_AUDIT.md` for findings, test coverage, and residual issues.

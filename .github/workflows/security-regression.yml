@@ -1,0 +1,33 @@
+name: Florentina security regression
+on:
+  push:
+    branches: [security/hardening-2026]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify JavaScript syntax
+        run: |
+          node --check server.js
+          node --check security.js
+          node --check public/app.js
+          node --check public/admin.js
+      - name: Test security behavior on local Express server
+        run: npm run test:security
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=moderate

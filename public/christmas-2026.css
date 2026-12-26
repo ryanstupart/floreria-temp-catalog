@@ -223,3 +223,8 @@ footer p:last-child{color:#cbd9c6;font-size:12px;margin:0}
   .christmas-hero .christmas-hero-snow{display:none!important}
   .christmas-hero-snow .christmas-snowflake{animation:none!important}
 }
+
+/* No customer information is collected by a disabled form. */
+.contact-direct-options .direct-contact-links{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px}
+.contact-direct-options .direct-contact-links a{display:inline-block;padding:12px 17px;border-radius:8px;background:#295744;color:#fff8ee;text-decoration:none;font-weight:700}
+.contact-direct-options .direct-contact-links a:hover{background:#3b715c}
