@@ -42,38 +42,53 @@ function imageFormat(bytes, mime) {
 }
 
 async function downloadExternalImage(raw, fetcher = globalThis.fetch) {
-  const url = approvedExternalUrl(raw);
-  const response = await fetcher(url, {
-    redirect: "error", // Prevent a trusted CDN URL from redirecting to a private host.
-    signal: AbortSignal.timeout(25_000),
-    headers: { Accept: "image/jpeg,image/png,image/webp" }
-  });
-  if (!response.ok) throw new Error("External CDN request failed (HTTP " + response.status + ").");
-  const mime = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-  const contentLength = Number(response.headers.get("content-length") || 0);
-  if (contentLength > MAX_EXTERNAL_BYTES) throw new Error("External image exceeds the backup size limit.");
-  if (!response.body || !response.body.getReader) throw new Error("Missing external image response stream.");
-  const reader = response.body.getReader();
-  const chunks = [];
-  let length = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      length += value.byteLength;
-      if (length > MAX_EXTERNAL_BYTES) {
-        await reader.cancel().catch(() => {});
-        throw new Error("External image exceeds the backup size limit.");
-      }
-      chunks.push(Buffer.from(value));
-    }
-  } finally {
-    reader.releaseLock();
+  const originalUrl = approvedExternalUrl(raw);
+  // Squarespace publishes explicit image-size URL variants. Some originals
+  // return 400 while a supported size variant can still be retrieved.
+  const urls = [originalUrl];
+  for (const format of ["1500w", "1000w"]) {
+    const variant = new URL(originalUrl);
+    variant.searchParams.set("format", format);
+    if (!urls.includes(variant.href)) urls.push(variant.href);
   }
-  const bytes = Buffer.concat(chunks);
-  return { bytes, extension: imageFormat(bytes, mime), mime };
+  let lastError;
+  for (const url of urls) {
+    const response = await fetcher(approvedExternalUrl(url), {
+      redirect: "error", // Prevent trusted CDN URLs redirecting to untrusted hosts.
+      signal: AbortSignal.timeout(25_000),
+      headers: { Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8" }
+    });
+    if (!response.ok) {
+      lastError = new Error("External CDN request failed (HTTP " + response.status + ")");
+      if ([400, 404].includes(response.status)) continue;
+      throw lastError;
+    }
+    const mime = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    const contentLength = Number(response.headers.get("content-length") || 0);
+    if (contentLength > MAX_EXTERNAL_BYTES) throw new Error("External image exceeds the backup size limit.");
+    if (!response.body || !response.body.getReader) throw new Error("Missing external image response stream.");
+    const reader = response.body.getReader();
+    const chunks = [];
+    let length = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > MAX_EXTERNAL_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new Error("External image exceeds the backup size limit.");
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const bytes = Buffer.concat(chunks);
+    return { bytes, extension: imageFormat(bytes, mime), mime, fetched_url: url };
+  }
+  throw lastError || new Error("External CDN image unavailable.");
 }
-
 
 function assertSafeRoot(root) {
   const resolved = path.resolve(root);
@@ -132,6 +147,7 @@ async function exportCatalog({ client, outputRoot, projectUrl, bucket = BUCKET, 
   const stored = [];
   const external = [];
   const downloadedExternal = [];
+  const failedExternal = [];
   try {
     for (const [index, row] of productImages.entries()) {
       if (!row.storage_path) {
@@ -139,22 +155,34 @@ async function exportCatalog({ client, outputRoot, projectUrl, bucket = BUCKET, 
           external.push({ image_id: row.id, image_url: row.image_url || null });
           continue;
         }
-        if (!row.image_url) throw new Error("Image " + row.id + " has no downloadable URL.");
-        // The existing Florería catalog uses Squarespace's image CDN.
-        // Block arbitrary origins and redirect-based SSRF, including localhost.
-        const { bytes, extension, mime } = await downloadExternalImage(row.image_url, externalFetcher);
-        const file = String(index).padStart(5, "0") + "-" +
-          crypto.createHash("sha256").update(row.image_url).digest("hex").slice(0, 20) +
-          extension;
-        await fs.writeFile(path.join(staging, "external", file), bytes, {mode: 0o600, flag:"wx"});
-        downloadedExternal.push({
-          image_id: row.id,
-          image_url: row.image_url,
-          backup_file: "external/" + file,
-          mime,
-          byte_length: bytes.length,
-          sha256: crypto.createHash("sha256").update(bytes).digest("hex")
-        });
+        // A failed external CDN download must not prevent export of other rows,
+        // and must NEVER be reported as a fully complete photo backup.
+        try {
+          if (!row.image_url) throw new Error("Image has no downloadable URL.");
+          // Block unapproved hosts, redirects, oversized files, and fake images.
+          const { bytes, extension, mime, fetched_url } = await downloadExternalImage(row.image_url, externalFetcher);
+          const file = String(index).padStart(5, "0") + "-" +
+            crypto.createHash("sha256").update(row.image_url).digest("hex").slice(0, 20) +
+            extension;
+          await fs.writeFile(path.join(staging, "external", file), bytes, { mode: 0o600, flag: "wx" });
+          downloadedExternal.push({
+            image_id: row.id,
+            image_url: row.image_url,
+            fetched_url,
+            backup_file: "external/" + file,
+            mime,
+            byte_length: bytes.length,
+            sha256: crypto.createHash("sha256").update(bytes).digest("hex")
+          });
+        } catch (error) {
+          // Do not persist a raw exception object, headers, or credentials.
+          // Source URLs are already stored as catalog image URLs.
+          failedExternal.push({
+            image_id: row.id,
+            image_url: row.image_url || null,
+            reason: String(error?.message || "Image unavailable").slice(0, 200)
+          });
+        }
         continue;
       }
       const download = await client.storage.from(bucket).download(row.storage_path);
@@ -179,6 +207,7 @@ async function exportCatalog({ client, outputRoot, projectUrl, bucket = BUCKET, 
     const manifest = {
       schema_version: 1,
       exported_at: now,
+      backup_status: failedExternal.length ? "incomplete" : externalMode === "skip" ? "metadata_only" : "complete",
       project_host: normalizedUrl.hostname,
       bucket,
       counts: {
@@ -186,11 +215,13 @@ async function exportCatalog({ client, outputRoot, projectUrl, bucket = BUCKET, 
         product_images: productImages.length,
         downloaded_supabase_files: stored.length,
         downloaded_external_files: downloadedExternal.length,
-        external_image_urls_not_downloaded: external.length
+        external_image_urls_not_downloaded: external.length,
+        failed_external_images: failedExternal.length
       },
       warnings: [
         "This is a catalog export, not a full pg_dump or database backup.",
-        "Trusted Squarespace CDN images are archived when externalMode=download; remaining URLs must be copied separately.",
+        "Failed Squarespace image downloads appear in failed_external_images and are not backed up.",
+        "Squarespace image-size variants are tried after HTTP 400/404; image availability is not guaranteed.",
         "Customer inquiries and auth data are deliberately excluded.",
         "Store a copy offline/off-site, with encryption and access controls."
       ],
@@ -198,7 +229,8 @@ async function exportCatalog({ client, outputRoot, projectUrl, bucket = BUCKET, 
       product_images: productImages,
       stored_files: stored,
       downloaded_external_files: downloadedExternal,
-      external_images_not_downloaded: external
+      external_images_not_downloaded: external,
+      failed_external_images: failedExternal
     };
 
     const output = JSON.stringify(manifest, null, 2) + "\n";
@@ -210,8 +242,9 @@ async function exportCatalog({ client, outputRoot, projectUrl, bucket = BUCKET, 
         persisted.counts.product_images !== productImages.length) {
       throw new Error("Catalog backup verification failed.");
     }
-    await fs.rename(staging, completed);
-    return { directory: completed, counts: manifest.counts };
+    const resultPath = failedExternal.length ? completed + ".incomplete" : completed;
+    await fs.rename(staging, resultPath);
+    return { directory: resultPath, counts: manifest.counts, status: manifest.backup_status, failures: failedExternal };
   } catch (error) {
     // Keep partial files for troubleshooting; never label them a completed backup.
     throw new Error("Backup incomplete (partial directory: " + staging + "): " + error.message);
@@ -230,9 +263,20 @@ async function main() {
   const root = process.env.BACKUP_ROOT || path.join(__dirname, "..", "private-backups");
   const externalMode = process.env.BACKUP_EXTERNAL_IMAGES === "0" ? "skip" : "download";
   const result = await exportCatalog({ client, outputRoot: root, projectUrl: url, externalMode });
-  process.stdout.write("Catalog backup completed at " + result.directory + "\n");
+  process.stdout.write("Catalog export status: " + result.status + "\n");
+  process.stdout.write("Catalog export directory: " + result.directory + "\n");
   process.stdout.write(JSON.stringify(result.counts, null, 2) + "\n");
-  process.stdout.write("Important: store an encrypted off-site copy. No customer inquiries exported.\n");
+  if (result.failures.length) {
+    process.stderr.write("WARNING: " + result.failures.length + " CDN photos are MISSING from this export.\n");
+    process.stderr.write("See failed_external_images inside catalog.json for image IDs, URLs and HTTP errors.\n");
+    for (const f of result.failures.slice(0, 5)) {
+      process.stderr.write("Failed photo " + f.image_id + ": " + f.reason + "\n");
+    }
+    process.exitCode = 2;
+  } else if (result.status === "metadata_only") {
+    process.stdout.write("Metadata-only export; remote images intentionally not copied.\n");
+  }
+  process.stdout.write("Store an encrypted off-site copy. No customer inquiries exported.\n");
 }
 
 if (require.main === module) {
