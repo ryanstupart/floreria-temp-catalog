@@ -18,6 +18,63 @@ const { createClient } = require("@supabase/supabase-js");
 const PAGE_SIZE = 500;
 const BUCKET = process.env.SUPABASE_STORAGE_BUCKET || "product-images";
 
+const MAX_EXTERNAL_BYTES = 15 * 1024 * 1024;
+const APPROVED_EXTERNAL_HOSTS = new Set(["images.squarespace-cdn.com"]);
+
+function approvedExternalUrl(raw) {
+  const parsed = new URL(raw);
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password ||
+      parsed.port || !APPROVED_EXTERNAL_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error("External image hostname is not approved for this backup.");
+  }
+  return parsed.href;
+}
+
+function imageFormat(bytes, mime) {
+  if (mime === "image/jpeg" && bytes.length >= 3 &&
+      bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return ".jpg";
+  if (mime === "image/png" && bytes.length >= 8 &&
+      bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return ".png";
+  if (mime === "image/webp" && bytes.length >= 12 &&
+      bytes.toString("ascii",0,4) === "RIFF" &&
+      bytes.toString("ascii",8,12) === "WEBP") return ".webp";
+  throw new Error("The external URL did not return a valid JPEG, PNG or WebP image.");
+}
+
+async function downloadExternalImage(raw, fetcher = globalThis.fetch) {
+  const url = approvedExternalUrl(raw);
+  const response = await fetcher(url, {
+    redirect: "error", // Prevent a trusted CDN URL from redirecting to a private host.
+    signal: AbortSignal.timeout(25_000),
+    headers: { Accept: "image/jpeg,image/png,image/webp" }
+  });
+  if (!response.ok) throw new Error("External CDN request failed (HTTP " + response.status + ").");
+  const mime = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  const contentLength = Number(response.headers.get("content-length") || 0);
+  if (contentLength > MAX_EXTERNAL_BYTES) throw new Error("External image exceeds the backup size limit.");
+  if (!response.body || !response.body.getReader) throw new Error("Missing external image response stream.");
+  const reader = response.body.getReader();
+  const chunks = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > MAX_EXTERNAL_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw new Error("External image exceeds the backup size limit.");
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = Buffer.concat(chunks);
+  return { bytes, extension: imageFormat(bytes, mime), mime };
+}
+
+
 function assertSafeRoot(root) {
   const resolved = path.resolve(root);
   const publicDir = path.resolve(__dirname, "..", "public");
@@ -52,7 +109,8 @@ async function fetchPages(client, table) {
   }
 }
 
-async function exportCatalog({ client, outputRoot, projectUrl, bucket = BUCKET }) {
+async function exportCatalog({ client, outputRoot, projectUrl, bucket = BUCKET, externalMode = "download", externalFetcher = globalThis.fetch }) {
+  if (!["download","skip"].includes(externalMode)) throw new Error("Unsupported external image backup mode.");
   const root = assertSafeRoot(outputRoot);
   const normalizedUrl = new URL(projectUrl);
   if (normalizedUrl.protocol !== "https:") {
@@ -69,13 +127,34 @@ async function exportCatalog({ client, outputRoot, projectUrl, bucket = BUCKET }
   await fs.mkdir(root, { recursive: true, mode: 0o700 });
   await fs.mkdir(staging, { mode: 0o700 });
   await fs.mkdir(path.join(staging, "storage"), { mode: 0o700 });
+  await fs.mkdir(path.join(staging, "external"), { mode: 0o700 });
 
   const stored = [];
   const external = [];
+  const downloadedExternal = [];
   try {
     for (const [index, row] of productImages.entries()) {
       if (!row.storage_path) {
-        external.push({ image_id: row.id, image_url: row.image_url || null });
+        if (externalMode === "skip") {
+          external.push({ image_id: row.id, image_url: row.image_url || null });
+          continue;
+        }
+        if (!row.image_url) throw new Error("Image " + row.id + " has no downloadable URL.");
+        // The existing Florería catalog uses Squarespace's image CDN.
+        // Block arbitrary origins and redirect-based SSRF, including localhost.
+        const { bytes, extension, mime } = await downloadExternalImage(row.image_url, externalFetcher);
+        const file = String(index).padStart(5, "0") + "-" +
+          crypto.createHash("sha256").update(row.image_url).digest("hex").slice(0, 20) +
+          extension;
+        await fs.writeFile(path.join(staging, "external", file), bytes, {mode: 0o600, flag:"wx"});
+        downloadedExternal.push({
+          image_id: row.id,
+          image_url: row.image_url,
+          backup_file: "external/" + file,
+          mime,
+          byte_length: bytes.length,
+          sha256: crypto.createHash("sha256").update(bytes).digest("hex")
+        });
         continue;
       }
       const download = await client.storage.from(bucket).download(row.storage_path);
@@ -106,18 +185,20 @@ async function exportCatalog({ client, outputRoot, projectUrl, bucket = BUCKET }
         products: products.length,
         product_images: productImages.length,
         downloaded_supabase_files: stored.length,
+        downloaded_external_files: downloadedExternal.length,
         external_image_urls_not_downloaded: external.length
       },
       warnings: [
         "This is a catalog export, not a full pg_dump or database backup.",
-        "External image URLs are listed but their bytes are not included.",
+        "Trusted Squarespace CDN images are archived when externalMode=download; remaining URLs must be copied separately.",
         "Customer inquiries and auth data are deliberately excluded.",
         "Store a copy offline/off-site, with encryption and access controls."
       ],
       products,
       product_images: productImages,
       stored_files: stored,
-      external_images: external
+      downloaded_external_files: downloadedExternal,
+      external_images_not_downloaded: external
     };
 
     const output = JSON.stringify(manifest, null, 2) + "\n";
@@ -147,7 +228,8 @@ async function main() {
     auth: { persistSession: false, autoRefreshToken: false }
   });
   const root = process.env.BACKUP_ROOT || path.join(__dirname, "..", "private-backups");
-  const result = await exportCatalog({ client, outputRoot: root, projectUrl: url });
+  const externalMode = process.env.BACKUP_EXTERNAL_IMAGES === "0" ? "skip" : "download";
+  const result = await exportCatalog({ client, outputRoot: root, projectUrl: url, externalMode });
   process.stdout.write("Catalog backup completed at " + result.directory + "\n");
   process.stdout.write(JSON.stringify(result.counts, null, 2) + "\n");
   process.stdout.write("Important: store an encrypted off-site copy. No customer inquiries exported.\n");
@@ -160,4 +242,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { assertSafeRoot, safeExtension, storageBackupName, fetchPages, exportCatalog };
+module.exports = { assertSafeRoot, safeExtension, storageBackupName, fetchPages, exportCatalog, approvedExternalUrl, imageFormat, downloadExternalImage };
