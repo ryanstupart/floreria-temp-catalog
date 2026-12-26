@@ -68,3 +68,15 @@ The `main` branch should require reviewed pull requests and successful security 
 - Confirm public inquiry POST requests still return HTTP 410.
 - Verify the exact Render commit reaches `live`, inspect error logs and check the public homepage.
 - Only then consider merging and deploying to production.
+
+
+## Live connected Supabase audit result — December 26, 2026
+
+The connected Supabase project is named `floreria-florentina-dev` (project reference `efskqtgahdvuwdeqskhy`). The project is active, with 228 products, 228 product image rows, and 0 database inquiry rows when checked. All three tables have RLS enabled. The only public RLS policies allow reading visible products and their corresponding image records.
+
+**Completed directly in this connected project:** a recorded migration `restrict_florentina_public_table_privileges` (version `20261226163237`) revoked `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `TRIGGER`, etc. from both `anon` and `authenticated` on these three tables. `SELECT` was explicitly restored for `products` and `product_images` only, and the existing RLS filters remain in place. Post-migration privilege checks confirm public writes/truncates are unavailable, while the server's `service_role` retains its required permissions. Source-review copy: `docs/supabase-public-privileges.sql`.
+
+The product images storage bucket is intentionally public, has an 8 MB file size limit, and permits JPEG/PNG/WebP MIME types. **Public bucket objects can be fetched by URL even if a product is later hidden**; changing the bucket to private requires a designed authenticated or signed-URL delivery strategy, not a blanket switch.
+
+**Caution:** The connected project name is `floreria-florentina-dev`. The production Render service's `SUPABASE_URL` secret value was not retrieved, so it is not yet verified whether this project also serves production. The separate production database, if any, should receive a corresponding audited migration after project identity and backups are confirmed. Do not assume this migration modified a different database.
+
