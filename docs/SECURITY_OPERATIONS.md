@@ -1,0 +1,69 @@
+# Florería Florentina — Security Operations & Remaining Owner Checks
+
+_Last updated: December 26, 2026._
+
+## Changes in security phase 2
+
+- Public catalog and admin APIs have bounded per-client request budgets suitable for the current single-instance deployment. A 429 includes a `Retry-After` value.
+- Admin photo upload requests now limit field counts and field lengths in addition to per-file sizes and file counts.
+- A non-sensitive `GET /healthz` liveness endpoint is available. It checks only the Node process; **it does not check Supabase availability**.
+- The legacy `data/inquiries.json` file is no longer tracked in the repository. If a local record store is used, writes are private (0600), atomic, and malformed files are not silently replaced with empty records.
+- Weekly security regression CI and dependency update pull requests have been added. Treat Dependabot PRs as proposals that still require review and tests.
+
+## Data retention and backups — before merging
+
+The existing inquiry system is historically file-backed, with public submission endpoints deliberately disabled. On Render, the normal application filesystem is ephemeral. Do not rely on it to retain customer data across deploys.
+
+**Before releasing phase 2**: inspect or back up any existing historical inquiries outside the repository. The tracked file being removed was verified to be an empty array, but files existing at runtime or in past commits may be different. This change does not erase Git history.
+
+An optional `INQUIRY_DATA_FILE` path may point to a private, **persistently mounted and backed-up** file; do not set it to a public/static directory. For long-term management, the better path is a securely designed Supabase migration with controlled retention and tested recovery.
+
+Do not re-enable online inquiry forms before implementing spam protection, validation and intentional delivery behavior.
+
+## Supabase security checks (manual, read-only first)
+
+This application uses a server-side Supabase service-role key, which normally bypasses Row Level Security (RLS). Keep it **only** on the server; never ship it to HTML, JS bundles, client logs or source control.
+
+Using the Supabase dashboard's SQL editor, run the separate read-only file `docs/supabase-readonly-security-audit.sql` and inspect the returned data. It reviews table RLS status, grants, policies, and storage configuration without changing the database.
+
+Owner action:
+
+1. Confirm production `SUPABASE_SERVICE_ROLE_KEY` is stored as a secret and has not been committed/shared.
+2. Review the `products`, `product_images` tables and the `product-images` storage bucket. Decide explicitly which product images should be public.
+3. Confirm anon/authenticated roles cannot mutate products or upload images without proper authorization.
+4. Make a Supabase backup and test restoration before any RLS or storage-policy changes.
+5. If RLS is missing/weak, design an audited migration **from the current schema and actual policies**; do not blindly execute generic `ALTER TABLE` scripts.
+6. Verify storage objects are removed when product images are deleted, and that admin uploads work after any bucket-policy change.
+
+No Supabase policies have been modified by this repository PR.
+
+## Authentication and application security
+
+- Keep each administrator's password unique, with Scrypt hash in Render environment secrets.
+- Require multi-factor authentication on GitHub, Render and Supabase accounts.
+- Review collaborator roles and remove stale account access.
+- Sessions and rate limits are in memory. If the Render service scales above one instance, move them to a shared durable store such as Redis before scaling.
+- Review Render logs for login throttling, 403s and unexpected admin activity. Avoid logging passwords, session cookies, hashes, bearer tokens, request bodies or customer messages.
+- Consider WAF/CDN-level abuse defenses for distributed traffic spikes; in-process request limiting is not a DDoS mitigation.
+- Restrict `PUBLIC_SITE_URL` and allowed origin settings when adding any new third-party frontend providers.
+
+## Image privacy
+
+Current product uploads validate allowed file types, basic image signatures and upload sizes; **the backend does not strip EXIF/GPS metadata or fully decode uploaded images**. If photographers upload images taken on location, strip geolocation/EXIF metadata before uploading or implement a reviewed server-side image processing pipeline (e.g. safe decoding/re-encoding with an actively maintained image library). This is not yet fixed by the phase-2 PR.
+
+## Git history and operational notes
+
+The old admin credentials were published in historical commits before the previous security fix. Removing them from the current branch does **not** remove them from Git history. Those credentials and the old token have already been replaced in Render; keep them revoked. If source history contains actual customer PII or active keys, use GitHub's supported sensitive-data removal process after inventory and coordination; avoid destructive force-pushes without a backup and impact assessment.
+
+The `main` branch should require reviewed pull requests and successful security checks where your repository plan supports branch protection. The weekly dependency scan does not replace a penetration test, backup strategy, RLS review or secret-scanning service.
+
+## Rollout verification
+
+- `npm ci`
+- `npm run test:security`
+- `npm audit --omit=dev`
+- In staging: sign in to `/admin` with a test account; list, edit and upload to test products; verify the original products are untouched.
+- Confirm `GET /healthz` returns JSON status `ok`, catalog loads and request throttles produce HTTP 429 after excessive calls.
+- Confirm public inquiry POST requests still return HTTP 410.
+- Verify the exact Render commit reaches `live`, inspect error logs and check the public homepage.
+- Only then consider merging and deploying to production.
