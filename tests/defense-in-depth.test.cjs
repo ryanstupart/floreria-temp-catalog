@@ -97,5 +97,5 @@ test("Product photo cleanup reports failures and ignores null legacy URLs", asyn
   assert.deepEqual(calls[0],["p/one.webp","p/two.jpg"]);
   const failure = {from(){return {remove:async()=>({error:{message:"Storage unavailable"}})};}};
   await assert.rejects(removeStoredPhotos(failure,"product-images",["p/one.webp"]),/could not delete/i);
-  assert.throws(()=>removeStoredPhotos(storage,"product-images","bad"),TypeError);
+  await assert.rejects(removeStoredPhotos(storage,"product-images","bad"),TypeError);
 });
