@@ -80,3 +80,39 @@ The product images storage bucket is intentionally public, has an 8 MB file size
 
 **Caution:** The connected project name is `floreria-florentina-dev`. The production Render service's `SUPABASE_URL` secret value was not retrieved, so it is not yet verified whether this project also serves production. The separate production database, if any, should receive a corresponding audited migration after project identity and backups are confirmed. Do not assume this migration modified a different database.
 
+
+
+## Backup preparation — Free-plan organization
+
+Connected organization `Ignition Web Studios` is currently on the **Supabase Free plan**. According to Supabase's current official backup guidance, automatic daily managed backups are available to Pro/Team/Enterprise; Free-tier users should regularly create and store off-site exports. Confirm the plan and backup coverage for your actual *production-linked* project before relying on a recovery procedure.
+
+The phase-two branch includes `scripts/backup-catalog.cjs`, a read-only catalog snapshot for a locally configured Supabase project:
+
+```bash
+npm ci
+# In a private local .env, configure SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
+npm run backup:catalog
+```
+
+This writes a private `private-backups/florentina-<timestamp>-<random>/` folder containing `catalog.json` plus copies of **Supabase Storage-backed** product images. It also identifies externally hosted images whose URLs were recorded but whose bytes are **not** backed up. The folder is Git-ignored. No customer inquiries or credentials are exported.
+
+**Limitations:** It is not a complete PostgreSQL backup, does not back up Supabase Auth, infrastructure, RLS policies, bucket settings or all remote image content, and has not been executed with production credentials by the assistant. For comprehensive backups and recovery, follow Supabase's current `supabase db dump` procedure and back up Storage objects independently. Export to an encrypted off-site location and test a restore; never commit backups to Git.
+
+Official documentation: https://supabase.com/docs/guides/platform/backups
+
+## Confirm the project serving production
+
+The Render tool can inspect **environment variable names**, but intentionally does not reveal their secret values. Do not attempt to print `SUPABASE_SERVICE_ROLE_KEY`.
+
+Open the production Render service's **Environment** settings and find the hostname portion of `SUPABASE_URL` (not the service-role key). Compare it with the connected project's safe public URL:
+
+```
+https://efskqtgahdvuwdeqskhy.supabase.co
+```
+
+If it matches, the recorded development-project privilege fix also covers the database used by production. If it differs, identify the actual production project and review its RLS, grants and backups before applying a corresponding migration. **Do not copy the secret URL or API key into chat.** A screenshot should redact secret values.
+
+## Storage-delete failure safeguard
+
+Product image deletion now checks for Supabase Storage errors. If Storage refuses to delete a file, the app returns an error instead of silently discarding the image record. This prevents knowingly leaving an orphaned public file behind on storage deletion failures, but there is no cross-service transaction; a later database failure can still leave a broken image reference. The public bucket does not provide access revocation for URLs that have already been shared.
+
