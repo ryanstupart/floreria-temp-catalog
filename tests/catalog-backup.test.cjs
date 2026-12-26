@@ -7,7 +7,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const {
   assertSafeRoot, safeExtension, storageBackupName, fetchPages, exportCatalog,
-  approvedExternalUrl, wixOriginalCandidate, downloadExternalImage
+  approvedExternalUrl, canonicalCatalogImageUrl, wixOriginalCandidate, downloadExternalImage
 } = require("../scripts/backup-catalog.cjs");
 
 test("Backup paths reject public web directory", async () => {
@@ -237,4 +237,61 @@ test("Wix-origin Squarespace URLs retry exact original Wix media filename", asyn
   assert.equal(result.fetched_url,expected);
   assert.equal(result.extension,".webp");
   assert.deepEqual(result.bytes,webp);
+});
+
+test("Repeated identical Squarespace image URLs resolve to one canonical URL", async () => {
+  const a = "https://images.squarespace-cdn.com/content/v1/example/image.webp";
+  const b = "https://images.squarespace-cdn.com/content/v1/example/other.webp";
+  assert.equal(canonicalCatalogImageUrl(a + " " + a), a);
+  assert.equal(canonicalCatalogImageUrl(a + "  " + a + "\n" + a), a);
+  assert.equal(canonicalCatalogImageUrl("  " + a + " "), a);
+  assert.throws(() => canonicalCatalogImageUrl(a + " " + b), /different URLs/);
+  assert.throws(() => canonicalCatalogImageUrl(a + " https://127.0.0.1/secret"), /not approved/);
+
+  const original = a + " " + a + " " + a;
+  const jpg = Buffer.from([0xff,0xd8,0xff,0x00,0x01,0x02]);
+  let calls=0;
+  const result = await downloadExternalImage(original, async (url) => {
+    calls++;
+    assert.equal(url, a);
+    return new Response(jpg,{status:200,headers:{"content-type":"image/jpeg"}});
+  });
+  assert.equal(calls,1);
+  assert.equal(result.fetched_url,a);
+  assert.deepEqual(result.bytes,jpg);
+});
+
+test("Duplicate URL product records are included in a complete photo backup", async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "florentina-duplicate-url-"));
+  const original="https://images.squarespace-cdn.com/content/v1/example/duplicate.webp";
+  const records=[
+    {id:"classic-dollar",product_id:"p1",image_url:original+" "+original,storage_path:null},
+    {id:"funeral",product_id:"p2",image_url:original+" "+original+" "+original,storage_path:null}
+  ];
+  const jpg = Buffer.from([0xff,0xd8,0xff,0x00,0x01,0x02]);
+  let downloaded=0;
+  const client={
+    from(table){return {select(){return this;},order(){return this;},async range(){
+      return {data:table==="products"?[{id:"p1"},{id:"p2"}]:records,error:null};
+    }};},
+    storage:{from(){throw new Error("No Supabase-owned media");}}
+  };
+  try {
+    const result=await exportCatalog({
+      client,outputRoot:temp,projectUrl:"https://demo.supabase.co",
+      externalFetcher:async(url)=>{
+        assert.equal(url,original);
+        downloaded++;
+        return new Response(jpg,{status:200,headers:{"content-type":"image/jpeg"}});
+      }
+    });
+    assert.equal(downloaded,2);
+    assert.equal(result.status,"complete");
+    assert.equal(result.counts.downloaded_external_files,2);
+    assert.equal(result.counts.failed_external_images,0);
+    const manifest=JSON.parse(await fs.readFile(path.join(result.directory,"catalog.json"),"utf8"));
+    assert.equal(manifest.backup_status,"complete");
+    assert.equal(manifest.downloaded_external_files.length,2);
+    assert.equal(manifest.failed_external_images.length,0);
+  } finally { await fs.rm(temp,{recursive:true,force:true}); }
 });
