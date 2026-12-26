@@ -78,3 +78,18 @@ This creates `private-backups/florentina-<timestamp>-<random>/` with a verified 
 **Important:** The connected Supabase project is `floreria-florentina-dev` at `https://efskqtgahdvuwdeqskhy.supabase.co`. To establish whether the same project serves Render production, visually compare this public hostname with the `SUPABASE_URL` configured on Render's Environment page. The Render plugin intentionally reports only variable names, not their values. Do not disclose your service-role key.
 
 Phase 2 also checks for errors from Supabase Storage when deleting images; failed remote photo deletion is no longer silently ignored. Existing public image URLs cannot be revoked merely by hiding products.
+
+### Handling Squarespace image HTTP 400 during a backup
+
+The image CDN may reject the original URL. The backup script first retries **supported Squarespace image-size URLs** (`format=1500w`, then `format=1000w`) while keeping the HTTPS host allowlist and image/size validation. If an image still cannot be fetched, it **does not abort the remaining catalog export**. It saves the product metadata and any other recovered photos in an explicitly named `*.incomplete` directory, records each problem in `catalog.json → failed_external_images`, and exits with status 2. An incomplete photo backup is **not** a complete disaster-recovery backup.
+
+After updating this branch, run:
+
+```bash
+cd ~/Downloads/florentina-security-backup
+git pull --ff-only origin security/phase2-defense-in-depth
+npm ci
+npm run backup:catalog
+```
+
+To get a complete **metadata-only export** (no images), use `BACKUP_EXTERNAL_IMAGES=0 npm run backup:catalog` on macOS/Linux. This preserves catalog rows and image URLs but **not the photos themselves**. Do not delete previous `.partial`/ `.incomplete` backup directories until their useful files are accounted for.
