@@ -7,7 +7,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const {
   assertSafeRoot, safeExtension, storageBackupName, fetchPages, exportCatalog,
-  approvedExternalUrl, downloadExternalImage
+  approvedExternalUrl, wixOriginalCandidate, downloadExternalImage
 } = require("../scripts/backup-catalog.cjs");
 
 test("Backup paths reject public web directory", async () => {
@@ -216,4 +216,25 @@ test("Bad Squarespace photos do not prevent catalog JSON export or hide missing 
     const saved=await fs.readFile(path.join(result.directory,manifest.downloaded_external_files[0].backup_file));
     assert.deepEqual(saved,jpg);
   } finally { await fs.rm(temp,{recursive:true,force:true}); }
+});
+
+test("Wix-origin Squarespace URLs retry exact original Wix media filename", async () => {
+  const file="3ade5f_0353e3bc89d64d0bbb39c341a0337cf8~mv2.webp";
+  const url="https://images.squarespace-cdn.com/content/v1/example/abc/"+file.replace("~","%7E");
+  const expected="https://static.wixstatic.com/media/"+file;
+  assert.equal(wixOriginalCandidate(url), expected);
+  assert.equal(wixOriginalCandidate("https://images.squarespace-cdn.com/content/v1/example/demo.webp"),null);
+  assert.equal(wixOriginalCandidate("https://example.com/"+file),null);
+  const webp=Buffer.concat([Buffer.from("RIFF"),Buffer.alloc(4),Buffer.from("WEBP"),Buffer.alloc(4)]);
+  const attempts=[];
+  const result=await downloadExternalImage(url,async(requestUrl)=>{
+    attempts.push(requestUrl);
+    if(requestUrl.startsWith("https://images.squarespace-cdn.com/")) return new Response("Bad Request",{status:400});
+    assert.equal(requestUrl,expected);
+    return new Response(webp,{status:200,headers:{"content-type":"image/webp"}});
+  });
+  assert.equal(attempts.length,4);
+  assert.equal(result.fetched_url,expected);
+  assert.equal(result.extension,".webp");
+  assert.deepEqual(result.bytes,webp);
 });
