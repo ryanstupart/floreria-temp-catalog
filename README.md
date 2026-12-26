@@ -61,3 +61,20 @@ The proposed `security/phase2-defense-in-depth` branch introduces bounded API re
 - Refer to `docs/SECURITY_OPERATIONS.md` and `docs/supabase-readonly-security-audit.sql` for the remaining manual Supabase, recovery, photo metadata and account-access checks.
 
 These phase-two changes should be reviewed and tested against a **staging** environment before merging into production. They do not automatically reopen public inquiry forms or change the live database.
+
+
+## Back up the catalog before release
+
+Supabase's Free organization plan does not include the managed daily database backups available on paid plans. This branch adds a read-only local catalog export:
+
+```bash
+# Use a local, private .env with the credentials for the exact project to back up.
+npm ci
+npm run backup:catalog
+```
+
+This creates `private-backups/florentina-<timestamp>-<random>/` with a verified `catalog.json` and any images stored in your own Supabase Storage bucket. Files hosted elsewhere are **listed but not downloaded**. Backup folders are ignored by Git. Encrypt an off-site copy and use a complete Supabase `db dump` for full database recovery. Never commit secret keys or backup content.
+
+**Important:** The connected Supabase project is `floreria-florentina-dev` at `https://efskqtgahdvuwdeqskhy.supabase.co`. To establish whether the same project serves Render production, visually compare this public hostname with the `SUPABASE_URL` configured on Render's Environment page. The Render plugin intentionally reports only variable names, not their values. Do not disclose your service-role key.
+
+Phase 2 also checks for errors from Supabase Storage when deleting images; failed remote photo deletion is no longer silently ignored. Existing public image URLs cannot be revoked merely by hiding products.
