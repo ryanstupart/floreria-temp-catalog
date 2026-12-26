@@ -6,8 +6,9 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "test:security": "node --test tests/security.test.cjs tests/server-security.test.cjs",
-    "audit:security": "npm audit --omit=dev --audit-level=moderate"
+    "test:security": "node --test tests/security.test.cjs tests/server-security.test.cjs tests/defense-in-depth.test.cjs tests/catalog-backup.test.cjs tests/product-crud-isolated.test.cjs",
+    "audit:security": "npm audit --omit=dev --audit-level=moderate",
+    "backup:catalog": "node scripts/backup-catalog.cjs"
   },
   "dependencies": {
     "cookie-parser": "^1.4.7",

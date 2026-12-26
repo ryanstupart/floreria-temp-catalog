@@ -9,3 +9,7 @@ artifacts/
 playwright-report/
 test-results/
 data/inquiries.json
+
+# Read-only local exports; never commit customer/product backups or Storage files.
+private-backups/
+backups/

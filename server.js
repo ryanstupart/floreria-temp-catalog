@@ -8,13 +8,17 @@ const crypto = require("crypto");
 const multer = require("multer");
 const { createClient } = require("@supabase/supabase-js");
 const adminSecurity = require("./security");
+const { createRateLimiter } = require("./request-guard");
+const { createInquiryStore } = require("./inquiry-store");
+const { removeStoredPhotos } = require("./storage-security");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
 
-const DATA_FILE = path.join(__dirname, "data", "inquiries.json");
+const DATA_FILE = process.env.INQUIRY_DATA_FILE || path.join(__dirname, "data", "inquiries.json");
+const inquiryStore = createInquiryStore(DATA_FILE);
 const LEGACY_PRODUCTS_FILE = path.join(__dirname, "public", "products.js");
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -27,7 +31,11 @@ const supabase = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 8 * 1024 * 1024, files: 8 },
+  limits: {
+    fileSize: 8 * 1024 * 1024, files: 8, fields: 10,
+    fieldSize: 48 * 1024, fieldNameSize: 100,
+    parts: 24, headerPairs: 80
+  },
   fileFilter: (_req, file, cb) => {
     const allowed = ["image/jpeg", "image/png", "image/webp"];
     if (!allowed.includes(file.mimetype)) {
@@ -71,7 +79,15 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: "100kb" }));
 app.use(express.urlencoded({ extended: false, limit: "100kb" }));
 app.use(cookieParser());
-app.use("/api/admin", adminSecurity.protectAdmin);
+// Bounded per-client API budgets reduce accidental and automated overload.
+const adminBudget = createRateLimiter({ windowMs: 5 * 60 * 1000, limit: 300 });
+const catalogBudget = createRateLimiter({ windowMs: 60 * 1000, limit: 90 });
+app.use("/api/admin", adminBudget.middleware, adminSecurity.protectAdmin);
+app.use("/api/products", catalogBudget.middleware);
+app.get("/healthz", (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ status: "ok" });
+});
 // When Supabase is configured, do not expose stale bundled/hidden catalog data.
 app.use((req, res, next) => {
   if ((process.env.NODE_ENV === "production" || process.env.RENDER) &&
@@ -238,30 +254,20 @@ async function uploadProductFiles(productId, files) {
   }
 }
 
-function readInquiries() {
-  try {
-    return JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
-  } catch (error) {
-    return [];
-  }
-}
-
-function writeInquiries(inquiries) {
-  fs.writeFileSync(DATA_FILE, JSON.stringify(inquiries, null, 2));
-}
+function readInquiries() { return inquiryStore.read(); }
+function writeInquiries(inquiries) { return inquiryStore.write(inquiries); }
 
 // The old shared admin token and hardcoded passwords were removed.
 // All /api/admin requests pass through adminSecurity.protectAdmin.
 // Public product catalog. Uses Supabase when configured and falls back to the bundled catalog.
 app.get("/api/products", async (_req, res) => {
   res.set("Cache-Control", "no-store");
-  const legacyProducts = loadLegacyProducts();
   try {
     if (!supabase) {
       if (process.env.NODE_ENV === "production" || process.env.RENDER) {
         return res.status(503).json({ error: "Catalog temporarily unavailable." });
       }
-      return res.json(legacyProducts);
+      return res.json(loadLegacyProducts());
     }
     return res.json(await fetchDbProducts());
   } catch (error) {
@@ -398,7 +404,7 @@ app.delete("/api/admin/products/:id/images", validateProductId, async (req, res)
       .from("product_images").select("id,storage_path").eq("product_id", req.params.id).eq("image_url", imageUrl).maybeSingle();
     if (findError) throw findError;
     if (!image) return res.status(404).json({ error: "Image not found." });
-    if (image.storage_path) await supabase.storage.from(STORAGE_BUCKET).remove([image.storage_path]);
+    if (image.storage_path) await removeStoredPhotos(supabase.storage, STORAGE_BUCKET, [image.storage_path]);
     const { error } = await supabase.from("product_images").delete().eq("id", image.id);
     if (error) throw error;
     return res.json({ success: true });
@@ -413,7 +419,7 @@ app.delete("/api/admin/products/:id", validateProductId, async (req, res) => {
     const { data: images, error: imageError } = await supabase.from("product_images").select("storage_path").eq("product_id", req.params.id);
     if (imageError) throw imageError;
     const paths = (images || []).map((item) => item.storage_path).filter(Boolean);
-    if (paths.length) await supabase.storage.from(STORAGE_BUCKET).remove(paths);
+    if (paths.length) await removeStoredPhotos(supabase.storage, STORAGE_BUCKET, paths);
     const { error } = await supabase.from("products").delete().eq("id", req.params.id);
     if (error) throw error;
     return res.json({ success: true });
@@ -520,7 +526,8 @@ app.get("/admin", (req, res) => {
 });
 
 app.use((error, _req, res, _next) => {
-  console.error("Request failed:", error);
+  // Do not log request bodies, uploaded filenames, headers, or secret-bearing errors.
+  console.error("Request failed:", error?.name || "Error", error?.code || "", error?.status || "");
 
   if (error instanceof multer.MulterError) {
     const messages = {
