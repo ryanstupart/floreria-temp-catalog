@@ -1,0 +1,43 @@
+name: Apply and verify Florentina security hardening
+on:
+  push:
+    branches:
+      - security/hardening-2026
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply-review-patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify patch applies to production baseline
+        run: |
+          git apply --check security/security-fixes.patch
+          git apply security/security-fixes.patch
+      - name: Install audited application dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Static JavaScript syntax checks
+        run: |
+          node --check server.js
+          node --check security.js
+          node --check public/admin.js
+          node --check public/app.js
+      - name: Security regression tests
+        run: npm run test:security
+      - name: Audit all production dependencies
+        run: npm audit --omit=dev --audit-level=moderate
+      - name: Commit reviewed, tested security changes to isolated branch
+        run: |
+          git config user.name "Florentina Security CI"
+          git config user.email "security-ci@users.noreply.github.com"
+          git rm -f security/security-fixes.patch .github/workflows/security-apply.yml
+          git add -A
+          git commit -m "Security: hardened admin sessions, CSRF, uploads, inputs, and patched dependencies"
+          git push origin HEAD:security/hardening-2026
