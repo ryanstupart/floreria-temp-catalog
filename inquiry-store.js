@@ -36,6 +36,9 @@ function createInquiryStore(filePath) {
   }
   function write(inquiries) {
     if (!Array.isArray(inquiries)) throw new TypeError("An array of inquiries is required.");
+    // Refuse to overwrite malformed historical files. All callers are expected
+    // to read/modify/write, and this check protects direct library uses too.
+    read();
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
     const temporary = target + "." + crypto.randomBytes(10).toString("hex") + ".tmp";
     try {
