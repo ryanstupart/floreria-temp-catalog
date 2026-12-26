@@ -43,3 +43,25 @@
 ## Security acceptance tests
 
 Run `node --test tests/security.test.cjs` for dependency-free unit tests; run `npm ci`, `npm run test:security` and `npm audit --omit=dev` on a machine with access to npm. The 2026-12-26 dependency audit and `npm ci` passed in GitHub Actions, but full authenticated website browser tests with a staging Supabase database remain necessary before merging to `main`.
+
+
+## Phase 2 defense-in-depth work (pending review)
+
+The `security/phase2-defense-in-depth` branch adds the following changes. These are **not deployed to production** unless the branch is separately reviewed and merged:
+
+- Bounded request rate limits for catalog and admin API traffic. Login-specific password-guess throttling from Phase 1 remains in place.
+- Tighter multipart upload limits for fields, field lengths, and header counts. Image decoding, EXIF stripping and full image sanitation are still not implemented.
+- Private, atomic writes for historical inquiry JSON records with corruption detection. The empty tracked `data/inquiries.json` was removed from the branch; Git history has **not** been rewritten.
+- `GET /healthz` process-level health indicator, which does **not** check Supabase health.
+- Privacy-preserving admin authentication events that log event types only, not IPs, usernames, customer messages or credentials.
+- Scheduled weekly dependency/security CI, prevention of tracking inquiry records, and Dependabot proposals for npm and Actions updates.
+- Read-only Supabase security diagnostic SQL and an operator checklist in `docs/`. No remote Supabase policies, storage settings or customer records are modified.
+
+### Remaining work outside the source-code PR
+
+1. Verify real production Supabase RLS, grants and storage policies using the read-only SQL audit. Create a schema-specific migration only after reviewing the results.
+2. Back up historical inquiry records and confirm whether customer information appears anywhere in past commits. Removing a tracked file now does not erase repository history.
+3. Move any persistent customer records to a backed-up data store with retention and recovery procedures before enabling online inquiries.
+4. Use CDN/WAF protections and a shared rate limiter/session store if traffic grows beyond the current single-instance Render deployment.
+5. Strip location-bearing EXIF and other private metadata from uploaded product photos through a tested image processing pipeline.
+6. Test authenticated product CRUD and upload flows against a **staging** Supabase project, plus desktop/mobile regression checks, before production deployment.
