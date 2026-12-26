@@ -224,7 +224,7 @@ test("Wix-origin Squarespace URLs retry exact original Wix media filename", asyn
   const expected="https://static.wixstatic.com/media/"+file;
   assert.equal(wixOriginalCandidate(url), expected);
   assert.equal(wixOriginalCandidate("https://images.squarespace-cdn.com/content/v1/example/demo.webp"),null);
-  assert.equal(wixOriginalCandidate("https://example.com/"+file),null);
+  assert.throws(()=>wixOriginalCandidate("https://example.com/"+file),/not approved/);
   const webp=Buffer.concat([Buffer.from("RIFF"),Buffer.alloc(4),Buffer.from("WEBP"),Buffer.alloc(4)]);
   const attempts=[];
   const result=await downloadExternalImage(url,async(requestUrl)=>{
