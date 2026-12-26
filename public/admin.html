@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Floreria Florentina Admin</title>
+  <meta name="robots" content="noindex,nofollow">
   <link rel="icon" href="/favicon.ico">
   <link rel="stylesheet" href="/styles.css">
   <style>
@@ -51,6 +52,7 @@
     <div class="admin-layout">
       <nav class="admin-nav" aria-label="Admin navigation">
         <button type="button" class="active" data-tab="products">🌸 Products</button>
+        <button type="button" data-tab="analytics">Website Analytics</button>
         <button type="button" data-tab="inquiries">✉️ Inquiries</button>
       </nav>
 
@@ -92,6 +94,13 @@
           </div>
         </section>
 
+        <section id="analyticsPanel" class="panel">
+          <div class="admin-card"><div class="section-heading"><div><h2>Website Analytics</h2><p>First-party aggregate activity. Contact clicks do not confirm completed messages or sales.</p></div><label>Period<select id="analyticsDays"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label><button type="button" id="analyticsRefresh">Refresh</button></div>
+          <p id="analyticsStatus" role="status"></p><div class="stats" id="analyticsStats"></div>
+          <div class="admin-card"><h3>Contact clicks by channel</h3><div id="analyticsChannels"></div></div>
+          <div class="admin-card"><h3>Page views by page and language</h3><div id="analyticsPages"></div></div>
+          <div class="admin-card"><h3>Daily activity (UTC)</h3><div id="analyticsDaily"></div></div></div>
+        </section>
         <section id="inquiriesPanel" class="panel">
           <div class="stats">
             <div class="stat"><strong id="newCount">0</strong><span>New</span></div>
@@ -109,3 +118,4 @@
   <script src="/admin.js"></script>
 </body>
 </html>
+
