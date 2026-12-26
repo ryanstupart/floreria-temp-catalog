@@ -14,6 +14,14 @@ const DUMMY_HASH = Buffer.alloc(64);
 const sessions = new Map();
 const attempts = new Map();
 
+// Deliberately exclude IP addresses, usernames, passwords, hashes, and cookies.
+// Render can alert on these fixed, low-cardinality audit event names.
+function audit(event, level = "warn") {
+  const line = JSON.stringify({ component: "florentina_auth", event });
+  if (level === "info") console.info(line);
+  else console.warn(line);
+}
+
 function parseHash(value) {
   if (typeof value !== "string") return null;
   const parts = value.trim().split(":");
@@ -78,7 +86,10 @@ function requireAdmin(req, res, next) {
 
 function protectAdmin(req, res, next) {
   res.set("Cache-Control", "no-store");
-  if (!safeOrigin(req)) return res.status(403).json({ error: "Invalid request origin." });
+  if (!safeOrigin(req)) {
+    audit("admin_origin_rejected");
+    return res.status(403).json({ error: "Invalid request origin." });
+  }
   if (req.path === "/login" && req.method === "POST") return next();
   return requireAdmin(req, res, () => {
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
@@ -86,6 +97,7 @@ function protectAdmin(req, res, next) {
       const expected = req.adminSession.csrf;
       if (typeof csrf !== "string" || !/^[a-f0-9]{64}$/.test(csrf) ||
           !crypto.timingSafeEqual(Buffer.from(csrf, "hex"), Buffer.from(expected, "hex"))) {
+        audit("admin_csrf_rejected");
         return res.status(403).json({ error: "Invalid CSRF token. Refresh the admin dashboard." });
       }
     }
@@ -97,7 +109,10 @@ async function login(req, res) {
   const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
   const password = typeof req.body?.password === "string" ? req.body.password : "";
   const users = adminUsers(process.env);
-  if (!users.length) return res.status(503).json({ error: "Admin credentials have not been securely configured." });
+  if (!users.length) {
+    audit("admin_credentials_unconfigured");
+    return res.status(503).json({ error: "Admin credentials have not been securely configured." });
+  }
   if (!username || !password || username.length > 100 || password.length > 1024) {
     return res.status(401).json({ error: "Invalid username or password." });
   }
@@ -111,6 +126,7 @@ async function login(req, res) {
       (ipAttempts && ipAttempts.count >= 20 && ipAttempts.until > now)) {
     const until = Math.max(recent?.until || 0, ipAttempts?.until || 0);
     res.set("Retry-After", String(Math.max(1, Math.ceil((until - now) / 1000))));
+    audit("admin_login_throttled");
     return res.status(429).json({ error: "Too many attempts. Try again later." });
   }
   const user = users.find(entry => entry.username === username);
@@ -133,6 +149,7 @@ async function login(req, res) {
   const csrf = crypto.randomBytes(32).toString("hex");
   sessions.set(token, { name: user.name, username, csrf, expiresAt: Date.now() + SESSION_TTL });
   res.cookie(COOKIE_NAME, token, cookieOptions(req));
+  audit("admin_login_succeeded", "info");
   return res.json({ success: true, name: user.name, csrfToken: csrf });
 }
 
@@ -148,6 +165,7 @@ function logout(req, res) {
   res.clearCookie(COOKIE_NAME, options);
   // Clear legacy readable name cookie on upgrade (not used for authentication).
   res.clearCookie("floreria_admin_name", { path: "/" });
+  audit("admin_logout", "info");
   return res.json({ success: true });
 }
 
