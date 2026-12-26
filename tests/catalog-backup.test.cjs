@@ -6,7 +6,8 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const {
-  assertSafeRoot, safeExtension, storageBackupName, fetchPages, exportCatalog
+  assertSafeRoot, safeExtension, storageBackupName, fetchPages, exportCatalog,
+  approvedExternalUrl, downloadExternalImage
 } = require("../scripts/backup-catalog.cjs");
 
 test("Backup paths reject public web directory", async () => {
@@ -51,13 +52,14 @@ test("Catalog backup writes verified local JSON and Supabase-owned image file", 
   try {
     const { directory, counts } = await exportCatalog({
       client, outputRoot: path.join(temp, "private-backups"),
-      projectUrl: "https://development-example.supabase.co"
+      projectUrl: "https://development-example.supabase.co", externalMode: "skip"
     });
     assert.equal(reads, 2);
     assert.equal(downloaded, 1);
     assert.deepEqual(counts, {
       products: 1, product_images: 2,
-      downloaded_supabase_files: 1, external_image_urls_not_downloaded: 1
+      downloaded_supabase_files: 1, downloaded_external_files: 0,
+      external_image_urls_not_downloaded: 1
     });
     const manifest = JSON.parse(await fs.readFile(path.join(directory, "catalog.json"), "utf8"));
     assert.equal(manifest.project_host, "development-example.supabase.co");
@@ -94,4 +96,60 @@ test("Catalog export never claims a completed backup on storage failure", async 
   } finally {
     await fs.rm(temp,{recursive:true,force:true});
   }
+});
+
+test("Squarespace CDN photos are downloaded only from approved HTTPS origin", async () => {
+  const valid="https://images.squarespace-cdn.com/content/v1/example/photo.jpg?format=750w";
+  assert.equal(approvedExternalUrl(valid),valid);
+  for(const url of [
+    "http://images.squarespace-cdn.com/pic.jpg",
+    "https://127.0.0.1/internal",
+    "https://images.squarespace-cdn.com.evil.invalid/image.jpg",
+    "https://example.com/image.jpg",
+    "https://images.squarespace-cdn.com:8080/pic.jpg",
+    "https://user:pass@images.squarespace-cdn.com/pic.jpg"
+  ]) assert.throws(()=>approvedExternalUrl(url),/not approved/);
+  const jpg=Buffer.from([0xff,0xd8,0xff,0xe0,0x00,0x00]);
+  const fakeFetch=async(url,options)=>{
+    assert.equal(url,valid);
+    assert.equal(options.redirect,"error");
+    return new Response(jpg,{status:200,headers:{"content-type":"image/jpeg","content-length":String(jpg.length)}});
+  };
+  const data=await downloadExternalImage(valid,fakeFetch);
+  assert.equal(data.extension,".jpg");
+  assert.deepEqual(data.bytes,jpg);
+  await assert.rejects(
+    downloadExternalImage(valid,async()=>new Response("<html>Error</html>",{status:200,headers:{"content-type":"text/html"}})),
+    /valid JPEG/i
+  );
+  await assert.rejects(
+    downloadExternalImage(valid,async()=>new Response(jpg,{status:200,headers:{"content-type":"image/jpeg","content-length":String(20*1024*1024)}})),
+    /size limit/
+  );
+});
+
+test("External Squarespace assets are recorded in catalog backup with hashes", async () => {
+  const temp=await fs.mkdtemp(path.join(os.tmpdir(),"florentina-backup-cdn-"));
+  const url="https://images.squarespace-cdn.com/content/v1/example/test.jpg";
+  const jpg=Buffer.from([0xff,0xd8,0xff,0x00,0x01,0x02]);
+  const client={
+    from(table) {return {select(){return this;},order(){return this;},async range(){
+      return {data:table==="products"?[{id:"flower"}]:[{id:"photo",product_id:"flower",storage_path:null,image_url:url}],error:null};
+    }};},
+    storage:{from(){throw new Error("No Supabase objects expected");}}
+  };
+  try {
+    const {directory,counts}=await exportCatalog({
+      client,projectUrl:"https://floreria-test.supabase.co",outputRoot:temp,
+      externalFetcher:async()=>new Response(jpg,{status:200,headers:{"content-type":"image/jpeg"}})
+    });
+    assert.equal(counts.downloaded_external_files,1);
+    assert.equal(counts.external_image_urls_not_downloaded,0);
+    const manifest=JSON.parse(await fs.readFile(path.join(directory,"catalog.json"),"utf8"));
+    assert.equal(manifest.downloaded_external_files.length,1);
+    const entry=manifest.downloaded_external_files[0];
+    const bytes=await fs.readFile(path.join(directory,entry.backup_file));
+    assert.deepEqual(bytes,jpg);
+    assert.equal(entry.sha256,crypto.createHash("sha256").update(jpg).digest("hex"));
+  } finally { await fs.rm(temp,{recursive:true,force:true}); }
 });
