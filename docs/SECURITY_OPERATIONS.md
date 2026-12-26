@@ -94,7 +94,7 @@ npm ci
 npm run backup:catalog
 ```
 
-This writes a private `private-backups/florentina-<timestamp>-<random>/` folder containing `catalog.json` plus copies of **Supabase Storage-backed** product images. It also identifies externally hosted images whose URLs were recorded but whose bytes are **not** backed up. The folder is Git-ignored. No customer inquiries or credentials are exported.
+This writes a private `private-backups/florentina-<timestamp>-<random>/` folder containing `catalog.json`, copies of Supabase Storage-backed images, and verified local image files fetched **only** from the trusted `images.squarespace-cdn.com` host. Redirects, non-HTTPS URLs, unexpected hosts, oversized responses, and non-image content are rejected. The currently connected database has 228 product image records; **all 228 image URLs are on Squarespace's CDN, and none have a Supabase `storage_path`**. The folder is Git-ignored. No customer inquiries or credentials are exported. Use `BACKUP_EXTERNAL_IMAGES=0` only for a deliberate URLs-only snapshot.
 
 **Limitations:** It is not a complete PostgreSQL backup, does not back up Supabase Auth, infrastructure, RLS policies, bucket settings or all remote image content, and has not been executed with production credentials by the assistant. For comprehensive backups and recovery, follow Supabase's current `supabase db dump` procedure and back up Storage objects independently. Export to an encrypted off-site location and test a restore; never commit backups to Git.
 
