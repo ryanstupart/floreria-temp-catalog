@@ -69,3 +69,18 @@ test("Imported product entities are decoded and safely escaped on the storefront
   assert.match(html,/Roses &amp; lilies &lt;script&gt;/);
   assert.doesNotMatch(html,/&amp;amp;/);
 });
+
+
+test("Home gallery uses distinct visible catalog photos and translated controls",async()=>{
+  for(const [route,heading,detail] of [["/","From our flower shop","/catalog/"],["/es","Desde nuestra florería","/es/catalogo/"]]){
+    const html=await (await fetch(base+route)).text();
+    assert.ok(html.includes(heading));assert.match(html,/id="floral-gallery-track"/);
+    assert.equal((html.match(/class="gallery-tile"/g)||[]).length,12);
+    const gallery=html.slice(html.indexOf('class="floral-gallery"'),html.indexOf("</main>"));
+    assert.equal(new Set([...gallery.matchAll(/class="gallery-tile" href="([^"]+)"/g)].map(m=>m[1])).size,12);
+    assert.ok(gallery.includes('href="'+detail));
+    assert.match(gallery,/data-gallery-pause/);assert.match(gallery,/loading="lazy"/);
+  }
+  const fallback=render({lang:"en",page:"home",products:[]});
+  assert.doesNotMatch(fallback,/id="floral-gallery-track"/);
+});

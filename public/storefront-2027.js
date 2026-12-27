@@ -23,3 +23,33 @@ if(navigator.doNotTrack!=="1" && window.doNotTrack!=="1" && !navigator.globalPri
     document.addEventListener("click",e=>{const link=e.target.closest("a[data-contact]");if(link)send("contact",link.dataset.contact);});
   }catch(_error){/* Storage disabled: do not track. */}
 }
+
+
+// The photo strip advances only while visible, and pauses for interaction or reduced motion.
+const gallery=document.querySelector(".floral-gallery");
+if(gallery){
+  const track=gallery.querySelector(".gallery-track"), controls=gallery.querySelector(".gallery-controls");
+  const prev=gallery.querySelector("[data-gallery-prev]"),next=gallery.querySelector("[data-gallery-next]"),toggle=gallery.querySelector("[data-gallery-pause]");
+  const motion=matchMedia("(prefers-reduced-motion: reduce)");
+  let paused=motion.matches, hovered=false, focused=false, visible=false;
+  function updateToggle(){toggle.textContent=paused?"▶":"Ⅱ";toggle.setAttribute("aria-label",paused?toggle.dataset.play:toggle.dataset.pause);}
+  function move(dir){
+    const tile=track.querySelector(".gallery-tile");
+    if(!tile)return;
+    const end=track.scrollWidth-track.clientWidth;
+    if(end<4)return;
+    const step=tile.getBoundingClientRect().width+14;
+    let target=track.scrollLeft+dir*step;
+    if(dir>0&&track.scrollLeft>=end-4)target=0;
+    if(dir<0&&track.scrollLeft<=4)target=end;
+    track.scrollTo({left:Math.min(end,Math.max(0,target)),behavior:motion.matches?"instant":"smooth"});
+  }
+  controls.hidden=false;updateToggle();
+  prev.addEventListener("click",()=>move(-1));next.addEventListener("click",()=>move(1));
+  toggle.addEventListener("click",()=>{paused=!paused;updateToggle();});
+  gallery.addEventListener("mouseenter",()=>hovered=true);gallery.addEventListener("mouseleave",()=>hovered=false);
+  gallery.addEventListener("focusin",()=>focused=true);gallery.addEventListener("focusout",e=>{if(!gallery.contains(e.relatedTarget))focused=false;});
+  if("IntersectionObserver" in window){new IntersectionObserver(entries=>{visible=entries.some(e=>e.isIntersecting);},{threshold:.2}).observe(track);}
+  if(motion.addEventListener)motion.addEventListener("change",e=>{if(e.matches){paused=true;updateToggle();}});
+  setInterval(()=>{if(visible&&!paused&&!hovered&&!focused&&document.visibilityState==="visible")move(1);},3800);
+}
