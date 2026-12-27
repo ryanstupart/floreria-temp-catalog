@@ -142,6 +142,10 @@ for(const lang of ["en","es"]){
   for(const [page,route] of Object.entries(storefront.routes[lang])){
     const handler=async(req,res)=>{
       let products=[],product=null,unavailable=false;
+      if(page==="home"){
+        // The home page remains available even if the catalog temporarily fails.
+        try{products=await publicProducts();}catch{}
+      }
       if(page==="catalog"){
         try{products=await publicProducts();}catch{unavailable=true;}
         if(req.params.id){
@@ -153,6 +157,7 @@ for(const lang of ["en","es"]){
       res.status(unavailable?503:200).type("html").send(storefront.render({lang,page,products,product,unavailable,indexable:indexable(req)&&!unavailable}));
     };
     if(page==="catalog"){app.get(route,catalogBudget.middleware,handler);app.get(route+"/:id",catalogBudget.middleware,handler);}
+    else if(page==="home")app.get(route,catalogBudget.middleware,handler);
     else app.get(route,handler);
   }
 }
@@ -613,3 +618,4 @@ if (require.main === module) {
   });
 }
 module.exports = { app, inspectImage, productFields };
+

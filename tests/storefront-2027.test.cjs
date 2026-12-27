@@ -49,3 +49,17 @@ test("Analytics has bounded event schema, privacy controls, and private read acc
   assert.equal(report.visits,1);assert.equal(report.pageviews,1);assert.equal(report.averageEngagementSeconds,30);assert.equal(report.contacts.phone,1);assert.equal(report.languages.es,1);
   assert.throws(()=>createAnalytics(path.join(__dirname,"../public/analytics.json")));
 });
+
+
+test("Both homepages render a catalog-backed spotlight and featured products",async()=>{
+  for(const [route,lang,headline,detail] of [["/","en","Floral spotlight","/catalog/"],["/es","es","Flores destacadas","/es/catalogo/"]]){
+    const r=await fetch(base+route),html=await r.text();
+    assert.equal(r.status,200);assert.ok(html.includes(headline));assert.match(html,/id="featured-title"/);
+    assert.equal((html.match(/class="product-card"/g)||[]).length,4);
+    assert.ok(html.includes('href="'+detail+'product-1"'));
+  }
+  const fallback=render({lang:"en",page:"home",products:[]});
+  assert.match(fallback,/A bouquet made just for you/);
+  const hidden=render({lang:"en",page:"home",products:[{id:"product-3",title:"Hidden test bouquet",image:"https://example.com/test.jpg",isVisible:false}]});
+  assert.doesNotMatch(hidden,/Hidden test bouquet/);
+});
