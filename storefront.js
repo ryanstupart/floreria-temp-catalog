@@ -36,7 +36,7 @@ const copy = {
   }
 };
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const clean = v => String(v || "").replace(/<[^>]*>/g,"").replace(/&nbsp;/g," ").trim();
+const clean = v => String(v || "").replace(/<[^>]*>/g,"").replace(/&(nbsp|amp|quot|apos|lt|gt|#39|#8217|#8211|#8212);/gi,(_,name)=>({nbsp:" ",amp:"&",quot:'"',apos:"'",lt:"<",gt:">","#39":"'","#8217":"’","#8211":"–","#8212":"—"}[name.toLowerCase()])).trim();
 function imageUrl(v){try{const u=new URL(v);return u.protocol==="https:"?u.href:"";}catch{return "";}}
 const idOk = v => /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|product-\d+)$/i.test(String(v));
 const titleOf = p => clean(p.title || p.name);

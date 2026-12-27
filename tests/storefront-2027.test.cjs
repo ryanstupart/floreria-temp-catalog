@@ -63,3 +63,9 @@ test("Both homepages render a catalog-backed spotlight and featured products",as
   const hidden=render({lang:"en",page:"home",products:[{id:"product-3",title:"Hidden test bouquet",image:"https://example.com/test.jpg",isVisible:false}]});
   assert.doesNotMatch(hidden,/Hidden test bouquet/);
 });
+
+test("Imported product entities are decoded and safely escaped on the storefront",()=>{
+  const html=render({lang:"en",page:"home",products:[{id:"product-1",title:"Red & Pink",description:"Roses &amp; lilies &lt;script&gt;",image:"https://example.com/photo.jpg"}]});
+  assert.match(html,/Roses &amp; lilies &lt;script&gt;/);
+  assert.doesNotMatch(html,/&amp;amp;/);
+});
